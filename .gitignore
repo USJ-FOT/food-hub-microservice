@@ -5,6 +5,9 @@ target/
 .mvn/wrapper/maven-wrapper.properties
 **/target/
 
+# Incorrect generated directory
+menu-service/${project.build.directory}/
+
 # Java
 *.class
 *.jar
