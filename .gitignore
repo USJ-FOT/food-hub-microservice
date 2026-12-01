@@ -8,7 +8,7 @@ target/
 # Incorrect generated directory
 menu-service/${project.build.directory}/
 
-# Java
+# Java 
 *.class
 *.jar
 *.war
