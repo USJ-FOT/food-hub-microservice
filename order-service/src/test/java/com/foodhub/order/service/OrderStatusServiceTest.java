@@ -1,0 +1,185 @@
+package com.foodhub.order.service;
+
+import com.foodhub.order.dto.OrderResponse;
+import com.foodhub.order.dto.OrderStatusResponse;
+import com.foodhub.order.dto.OrderStatusUpdateRequest;
+import com.foodhub.order.entity.CustomerOrder;
+import com.foodhub.order.enums.FulfillmentType;
+import com.foodhub.order.enums.OrderStatus;
+import com.foodhub.order.exception.InvalidOrderException;
+import com.foodhub.order.exception.ResourceNotFoundException;
+import com.foodhub.order.mapper.OrderMapper;
+import com.foodhub.order.producer.OrderEventProducer;
+import com.foodhub.order.repository.OrderRepository;
+import com.foodhub.order.service.impl.OrderStatusServiceImpl;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.Spy;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.LocalDateTime;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class OrderStatusServiceTest {
+
+    @Mock
+    private OrderRepository orderRepository;
+
+    @Spy
+    private OrderMapper orderMapper = new OrderMapper();
+
+    @Mock
+    private OrderEventProducer orderEventProducer;
+
+    @InjectMocks
+    private OrderStatusServiceImpl orderStatusService;
+
+    private final UUID deliveryOrderId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    private final UUID collectionOrderId = UUID.fromString("22222222-2222-2222-2222-222222222222");
+
+    private CustomerOrder deliveryOrder;
+    private CustomerOrder collectionOrder;
+
+    @BeforeEach
+    void setUp() {
+        deliveryOrder = new CustomerOrder();
+        deliveryOrder.setId(deliveryOrderId);
+        deliveryOrder.setOrderNumber("ORD-DELIVERY-1");
+        deliveryOrder.setFulfillmentType(FulfillmentType.DELIVERY);
+        deliveryOrder.setOrderStatus(OrderStatus.PENDING);
+        deliveryOrder.setCreatedAt(LocalDateTime.now());
+        deliveryOrder.setUpdatedAt(LocalDateTime.now());
+
+        collectionOrder = new CustomerOrder();
+        collectionOrder.setId(collectionOrderId);
+        collectionOrder.setOrderNumber("ORD-COLLECTION-1");
+        collectionOrder.setFulfillmentType(FulfillmentType.COLLECTION);
+        collectionOrder.setOrderStatus(OrderStatus.PENDING);
+        collectionOrder.setCreatedAt(LocalDateTime.now());
+        collectionOrder.setUpdatedAt(LocalDateTime.now());
+    }
+
+    @Test
+    @DisplayName("Valid transition: PENDING -> CONFIRMED")
+    void testTransition_PendingToConfirmed() {
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+        when(orderRepository.save(deliveryOrder)).thenReturn(deliveryOrder);
+
+        OrderStatusResponse response = orderStatusService.updateOrderStatus(
+                deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.CONFIRMED));
+
+        assertNotNull(response);
+        assertEquals(OrderStatus.CONFIRMED, response.getOrderStatus());
+    }
+
+    @Test
+    @DisplayName("Valid transition: PENDING -> REJECTED")
+    void testTransition_PendingToRejected() {
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+        when(orderRepository.save(deliveryOrder)).thenReturn(deliveryOrder);
+
+        OrderStatusResponse response = orderStatusService.updateOrderStatus(
+                deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.REJECTED));
+
+        assertEquals(OrderStatus.REJECTED, response.getOrderStatus());
+    }
+
+    @Test
+    @DisplayName("Valid delivery workflow: CONFIRMED -> PREPARING -> READY -> OUT_FOR_DELIVERY -> DELIVERED")
+    void testValidDeliveryWorkflow() {
+        deliveryOrder.setOrderStatus(OrderStatus.CONFIRMED);
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+        when(orderRepository.save(deliveryOrder)).thenReturn(deliveryOrder);
+
+        // CONFIRMED -> PREPARING
+        OrderResponse res1 = orderStatusService.updateStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.PREPARING));
+        assertEquals(OrderStatus.PREPARING, res1.getOrderStatus());
+
+        // PREPARING -> READY
+        OrderResponse res2 = orderStatusService.updateStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.READY));
+        assertEquals(OrderStatus.READY, res2.getOrderStatus());
+
+        // READY -> OUT_FOR_DELIVERY
+        OrderResponse res3 = orderStatusService.updateStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.OUT_FOR_DELIVERY));
+        assertEquals(OrderStatus.OUT_FOR_DELIVERY, res3.getOrderStatus());
+
+        // OUT_FOR_DELIVERY -> DELIVERED
+        OrderResponse res4 = orderStatusService.updateStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.DELIVERED));
+        assertEquals(OrderStatus.DELIVERED, res4.getOrderStatus());
+    }
+
+    @Test
+    @DisplayName("Valid collection workflow: CONFIRMED -> PREPARING -> READY -> COLLECTED")
+    void testValidCollectionWorkflow() {
+        collectionOrder.setOrderStatus(OrderStatus.CONFIRMED);
+        when(orderRepository.findById(collectionOrderId)).thenReturn(Optional.of(collectionOrder));
+        when(orderRepository.save(collectionOrder)).thenReturn(collectionOrder);
+
+        // CONFIRMED -> PREPARING
+        OrderResponse res1 = orderStatusService.updateStatus(collectionOrderId, new OrderStatusUpdateRequest(OrderStatus.PREPARING));
+        assertEquals(OrderStatus.PREPARING, res1.getOrderStatus());
+
+        // PREPARING -> READY
+        OrderResponse res2 = orderStatusService.updateStatus(collectionOrderId, new OrderStatusUpdateRequest(OrderStatus.READY));
+        assertEquals(OrderStatus.READY, res2.getOrderStatus());
+
+        // READY -> COLLECTED
+        OrderResponse res3 = orderStatusService.updateStatus(collectionOrderId, new OrderStatusUpdateRequest(OrderStatus.COLLECTED));
+        assertEquals(OrderStatus.COLLECTED, res3.getOrderStatus());
+    }
+
+    @Test
+    @DisplayName("Invalid transition: DELIVERY order must not become COLLECTED")
+    void testInvalidTransition_DeliveryToCollected() {
+        deliveryOrder.setOrderStatus(OrderStatus.READY);
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+
+        InvalidOrderException ex = assertThrows(InvalidOrderException.class, () ->
+                orderStatusService.updateStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.COLLECTED)));
+
+        assertTrue(ex.getMessage().contains("DELIVERY order must not become COLLECTED"));
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Invalid transition: COLLECTION order must not become OUT_FOR_DELIVERY")
+    void testInvalidTransition_CollectionToOutForDelivery() {
+        collectionOrder.setOrderStatus(OrderStatus.READY);
+        when(orderRepository.findById(collectionOrderId)).thenReturn(Optional.of(collectionOrder));
+
+        InvalidOrderException ex = assertThrows(InvalidOrderException.class, () ->
+                orderStatusService.updateStatus(collectionOrderId, new OrderStatusUpdateRequest(OrderStatus.OUT_FOR_DELIVERY)));
+
+        assertTrue(ex.getMessage().contains("COLLECTION order must not become OUT_FOR_DELIVERY"));
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Invalid transition: PENDING order must not directly become PREPARING")
+    void testInvalidTransition_PendingToPreparing() {
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+
+        assertThrows(InvalidOrderException.class, () ->
+                orderStatusService.updateStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.PREPARING)));
+    }
+
+    @Test
+    @DisplayName("Terminal states (DELIVERED, COLLECTED, REJECTED, CANCELLED) cannot transition")
+    void testTerminalStateTransitions() {
+        deliveryOrder.setOrderStatus(OrderStatus.DELIVERED);
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+
+        assertThrows(InvalidOrderException.class, () ->
+                orderStatusService.updateStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.CONFIRMED)));
+    }
+}
