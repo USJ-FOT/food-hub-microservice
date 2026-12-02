@@ -1,6 +1,7 @@
 package com.foodhub.payment.service;
 
 import com.foodhub.payment.client.OrderServiceClient;
+import com.foodhub.payment.config.KafkaConfig;
 import com.foodhub.payment.dto.request.CreatePaymentRequest;
 import com.foodhub.payment.dto.request.RefundRequest;
 import com.foodhub.payment.dto.response.OrderSummaryDto;
@@ -45,8 +46,9 @@ public class PaymentService {
     private final RefundRepository refundRepository;
     private final OrderServiceClient orderServiceClient;
     private final StripePaymentService stripePaymentService;
+    private final PaymentEventService paymentEventService;
 
-    @Transactional
+    @Transactional(noRollbackFor = PaymentProcessingException.class)
     public PaymentResponse createPayment(CreatePaymentRequest request, String idempotencyKeyHeader) {
         String currency = request.getCurrency().trim().toUpperCase();
         CurrencyUtils.validateAndGetCurrency(currency);
@@ -108,11 +110,22 @@ public class PaymentService {
             payment.setPaymentStatus(PaymentStatus.PENDING);
             payment = paymentRepository.save(payment);
 
+            paymentEventService.recordPaymentEvent(
+                    KafkaConfig.TOPIC_PAYMENT_INITIATED,
+                    "PaymentInitiatedEvent",
+                    payment
+            );
+
             return PaymentResponse.fromEntity(payment, intentResult.clientSecret());
         } catch (PaymentProcessingException ex) {
             payment.setPaymentStatus(PaymentStatus.FAILED);
             payment.setFailureReason(ex.getMessage());
-            paymentRepository.save(payment);
+            payment = paymentRepository.save(payment);
+            paymentEventService.recordPaymentEvent(
+                    KafkaConfig.TOPIC_PAYMENT_FAILED,
+                    "PaymentFailedEvent",
+                    payment
+            );
             throw ex;
         }
     }
@@ -155,6 +168,11 @@ public class PaymentService {
 
         payment.setPaymentStatus(PaymentStatus.CANCELLED);
         payment = paymentRepository.save(payment);
+        paymentEventService.recordPaymentEvent(
+                KafkaConfig.TOPIC_PAYMENT_CANCELLED,
+                "PaymentCancelledEvent",
+                payment
+        );
         log.info("Payment {} cancelled successfully", paymentId);
         return PaymentResponse.fromEntity(payment);
     }
@@ -248,6 +266,11 @@ public class PaymentService {
                 payment.setPaymentStatus(PaymentStatus.PARTIALLY_REFUNDED);
             }
             payment = paymentRepository.save(payment);
+            paymentEventService.recordPaymentEvent(
+                    KafkaConfig.TOPIC_PAYMENT_REFUNDED,
+                    "PaymentRefundedEvent",
+                    payment
+            );
 
             log.info("Refund {} processed for payment {}. New payment status: {}",
                     refund.getId(), payment.getId(), payment.getPaymentStatus());
