@@ -6,6 +6,7 @@ import com.foodhub.kitchen.dto.PagedResponse;
 import com.foodhub.kitchen.dto.TicketStatusUpdateRequest;
 import com.foodhub.kitchen.entity.KitchenTicket;
 import com.foodhub.kitchen.enums.TicketStatus;
+import com.foodhub.kitchen.event.TicketReadyEvent;
 import com.foodhub.kitchen.exception.DuplicateResourceException;
 import com.foodhub.kitchen.exception.InvalidStatusTransitionException;
 import com.foodhub.kitchen.exception.ResourceNotFoundException;
@@ -14,6 +15,7 @@ import com.foodhub.kitchen.repository.KitchenTicketRepository;
 import com.foodhub.kitchen.service.KitchenTicketService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -36,11 +38,14 @@ public class KitchenTicketServiceImpl implements KitchenTicketService {
 
     private final KitchenTicketRepository ticketRepository;
     private final KitchenTicketMapper ticketMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     public KitchenTicketServiceImpl(KitchenTicketRepository ticketRepository,
-                                    KitchenTicketMapper ticketMapper) {
+                                    KitchenTicketMapper ticketMapper,
+                                    ApplicationEventPublisher eventPublisher) {
         this.ticketRepository = ticketRepository;
         this.ticketMapper = ticketMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -113,6 +118,11 @@ public class KitchenTicketServiceImpl implements KitchenTicketService {
         // surfaces here rather than at commit time.
         KitchenTicket saved = ticketRepository.saveAndFlush(ticket);
         log.info("Kitchen ticket {} status changed {} -> {}", saved.getId(), current, requested);
+
+        if (requested == TicketStatus.READY) {
+            // Handled after commit by TicketReadyListener (notifies Fulfilment).
+            eventPublisher.publishEvent(new TicketReadyEvent(saved.getId(), saved.getOrderId(), saved.getUpdatedAt()));
+        }
         return ticketMapper.toResponse(saved);
     }
 

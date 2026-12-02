@@ -26,8 +26,7 @@ public class KitchenTicketRequest {
 
     @NotEmpty(message = "Ticket must contain at least one item")
     @Size(max = 100, message = "Ticket must not contain more than 100 items")
-    @Valid
-    private List<KitchenTicketItemRequest> items;
+    private List<@Valid @NotNull(message = "Item must not be null") KitchenTicketItemRequest> items;
 
     public KitchenTicketRequest() {
     }
