@@ -19,6 +19,10 @@ public interface MenuRepository extends JpaRepository<MenuItem, UUID> {
 
     List<MenuItem> findByAvailable(Boolean available);
 
+    List<MenuItem> findByPriceGreaterThanEqual(BigDecimal minPrice);
+
+    List<MenuItem> findByPriceLessThanEqual(BigDecimal maxPrice);
+
     @Query("SELECT m FROM MenuItem m WHERE " +
            "(:minPrice IS NULL OR m.price >= :minPrice) AND " +
            "(:maxPrice IS NULL OR m.price <= :maxPrice)")

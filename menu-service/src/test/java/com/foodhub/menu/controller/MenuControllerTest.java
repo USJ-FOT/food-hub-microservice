@@ -156,4 +156,12 @@ class MenuControllerTest {
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.message").value("Minimum price cannot be greater than maximum price"));
     }
+
+    @Test
+    @DisplayName("DELETE /api/menu - Unsupported method returns 405")
+    void testMethodNotSupported_Returns405() throws Exception {
+        mockMvc.perform(delete("/api/menu"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.status").value(405));
+    }
 }
