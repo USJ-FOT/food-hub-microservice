@@ -237,4 +237,45 @@ class MenuServiceTest {
         assertThrows(InvalidRequestException.class, () -> menuService.filterMenuItemsByPrice(min, max));
         verify(menuRepository, never()).findByPriceRange(any(), any());
     }
+
+    @Test
+    @DisplayName("Filter food items with minPrice only uses findByPriceGreaterThanEqual")
+    void testFilterMenuItemsByPrice_MinOnly() {
+        BigDecimal min = new BigDecimal("500.00");
+        when(menuRepository.findByPriceGreaterThanEqual(min)).thenReturn(List.of(menuItem));
+        when(menuMapper.toResponse(menuItem)).thenReturn(menuItemResponse);
+
+        List<MenuItemResponse> result = menuService.filterMenuItemsByPrice(min, null);
+
+        assertEquals(1, result.size());
+        verify(menuRepository, times(1)).findByPriceGreaterThanEqual(min);
+        verify(menuRepository, never()).findByPriceRange(any(), any());
+    }
+
+    @Test
+    @DisplayName("Filter food items with maxPrice only uses findByPriceLessThanEqual")
+    void testFilterMenuItemsByPrice_MaxOnly() {
+        BigDecimal max = new BigDecimal("2000.00");
+        when(menuRepository.findByPriceLessThanEqual(max)).thenReturn(List.of(menuItem));
+        when(menuMapper.toResponse(menuItem)).thenReturn(menuItemResponse);
+
+        List<MenuItemResponse> result = menuService.filterMenuItemsByPrice(null, max);
+
+        assertEquals(1, result.size());
+        verify(menuRepository, times(1)).findByPriceLessThanEqual(max);
+        verify(menuRepository, never()).findByPriceRange(any(), any());
+    }
+
+    @Test
+    @DisplayName("Filter food items with no bounds returns all items")
+    void testFilterMenuItemsByPrice_NoBounds() {
+        when(menuRepository.findAll()).thenReturn(List.of(menuItem));
+        when(menuMapper.toResponse(menuItem)).thenReturn(menuItemResponse);
+
+        List<MenuItemResponse> result = menuService.filterMenuItemsByPrice(null, null);
+
+        assertEquals(1, result.size());
+        verify(menuRepository, times(1)).findAll();
+        verify(menuRepository, never()).findByPriceRange(any(), any());
+    }
 }

@@ -51,6 +51,7 @@ public class MenuServiceImpl implements MenuService {
 
         MenuItem menuItem = menuMapper.toEntity(request, category);
         MenuItem savedMenuItem = menuRepository.save(menuItem);
+        menuRepository.flush();
         MenuItemResponse response = menuMapper.toResponse(savedMenuItem);
 
         publishMenuItemEvent(savedMenuItem, MenuItemEvent.EventType.MENU_ITEM_CREATED);
@@ -87,6 +88,7 @@ public class MenuServiceImpl implements MenuService {
 
         menuMapper.updateEntityFromRequest(menuItem, request, category);
         MenuItem updatedMenuItem = menuRepository.save(menuItem);
+        menuRepository.flush();
         MenuItemResponse response = menuMapper.toResponse(updatedMenuItem);
 
         publishMenuItemEvent(updatedMenuItem, MenuItemEvent.EventType.MENU_ITEM_UPDATED);
@@ -99,6 +101,7 @@ public class MenuServiceImpl implements MenuService {
         MenuItem menuItem = menuRepository.findById(id).orElse(null);
         if (menuItem != null) {
             menuRepository.delete(menuItem);
+            menuRepository.flush();
             publishMenuItemEvent(menuItem, MenuItemEvent.EventType.MENU_ITEM_DELETED);
             return;
         }
@@ -117,6 +120,7 @@ public class MenuServiceImpl implements MenuService {
 
         menuItem.setAvailable(request.getAvailable());
         MenuItem updatedMenuItem = menuRepository.save(menuItem);
+        menuRepository.flush();
         MenuItemResponse response = menuMapper.toResponse(updatedMenuItem);
 
         publishMenuItemEvent(updatedMenuItem, MenuItemEvent.EventType.MENU_ITEM_AVAILABILITY_CHANGED);
@@ -176,7 +180,18 @@ public class MenuServiceImpl implements MenuService {
             throw new InvalidRequestException("Maximum price cannot be negative");
         }
 
-        return menuRepository.findByPriceRange(minPrice, maxPrice).stream()
+        List<MenuItem> items;
+        if (minPrice == null && maxPrice == null) {
+            items = menuRepository.findAll();
+        } else if (minPrice != null && maxPrice == null) {
+            items = menuRepository.findByPriceGreaterThanEqual(minPrice);
+        } else if (minPrice == null) {
+            items = menuRepository.findByPriceLessThanEqual(maxPrice);
+        } else {
+            items = menuRepository.findByPriceRange(minPrice, maxPrice);
+        }
+
+        return items.stream()
                 .map(menuMapper::toResponse)
                 .collect(Collectors.toList());
     }
