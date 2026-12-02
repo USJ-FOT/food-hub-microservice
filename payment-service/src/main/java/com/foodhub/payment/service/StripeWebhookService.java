@@ -160,6 +160,14 @@ public class StripeWebhookService {
         paymentRepository.findByStripePaymentIntentId(charge.getPaymentIntent()).ifPresentOrElse(payment -> {
             long amountRefundedSmallest = charge.getAmountRefunded() != null ? charge.getAmountRefunded() : 0L;
             BigDecimal totalRefunded = CurrencyUtils.fromSmallestUnit(amountRefundedSmallest, payment.getCurrency());
+            if (payment.getRefundedAmount() != null
+                    && payment.getRefundedAmount().compareTo(totalRefunded) == 0
+                    && (payment.getPaymentStatus() == PaymentStatus.REFUNDED
+                        || payment.getPaymentStatus() == PaymentStatus.PARTIALLY_REFUNDED)) {
+                log.debug("Payment {} already reflects refunded amount {} (status {}); skipping duplicate webhook update",
+                        payment.getId(), totalRefunded, payment.getPaymentStatus());
+                return;
+            }
             payment.setRefundedAmount(totalRefunded);
             if (payment.getRemainingRefundableAmount().compareTo(BigDecimal.ZERO) <= 0) {
                 payment.setPaymentStatus(PaymentStatus.REFUNDED);

@@ -313,4 +313,31 @@ class PaymentServiceTest {
         when(paymentRepository.findById(paymentId)).thenReturn(Optional.empty());
         assertThrows(PaymentNotFoundException.class, () -> paymentService.getPaymentById(paymentId));
     }
+
+    @Test
+    void createPayment_rejectsWhenOrderIsRejected() {
+        CreatePaymentRequest request = CreatePaymentRequest.builder()
+                .orderId(orderId)
+                .customerId(customerId)
+                .amount(new BigDecimal("2500.00"))
+                .currency("LKR")
+                .paymentMethod("CARD")
+                .build();
+
+        OrderSummaryDto order = OrderSummaryDto.builder()
+                .id(orderId)
+                .totalAmount(new BigDecimal("2500.00"))
+                .orderStatus("REJECTED")
+                .paymentStatus("PENDING")
+                .build();
+
+        when(paymentRepository.existsByOrderIdAndPaymentStatusIn(eq(orderId), anyList())).thenReturn(false);
+        when(orderServiceClient.getOrderById(orderId)).thenReturn(order);
+
+        PaymentProcessingException ex = assertThrows(PaymentProcessingException.class,
+                () -> paymentService.createPayment(request, null));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+        verifyNoInteractions(stripePaymentService);
+    }
 }

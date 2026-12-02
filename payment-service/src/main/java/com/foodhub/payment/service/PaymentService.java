@@ -310,9 +310,10 @@ public class PaymentService {
     }
 
     private void validateOrderForPayment(OrderSummaryDto order, BigDecimal requestedAmount) {
-        if ("CANCELLED".equalsIgnoreCase(order.getOrderStatus())) {
+        if ("CANCELLED".equalsIgnoreCase(order.getOrderStatus())
+                || "REJECTED".equalsIgnoreCase(order.getOrderStatus())) {
             throw new PaymentProcessingException(
-                    "Cannot initiate payment for a cancelled order: " + order.getId(),
+                    "Cannot initiate payment for a " + order.getOrderStatus().toLowerCase() + " order: " + order.getId(),
                     HttpStatus.CONFLICT
             );
         }

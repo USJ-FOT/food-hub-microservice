@@ -6,11 +6,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.time.Duration;
 import java.util.UUID;
 
 @Slf4j
@@ -21,7 +23,17 @@ public class OrderServiceClient {
 
     @Autowired
     public OrderServiceClient(@Value("${foodhub.order-service.url:http://localhost:8083}") String orderServiceUrl) {
-        this(RestClient.builder().baseUrl(orderServiceUrl).build());
+        this(buildRestClient(orderServiceUrl));
+    }
+
+    private static RestClient buildRestClient(String orderServiceUrl) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Duration.ofSeconds(5));
+        requestFactory.setReadTimeout(Duration.ofSeconds(10));
+        return RestClient.builder()
+                .baseUrl(orderServiceUrl)
+                .requestFactory(requestFactory)
+                .build();
     }
 
     public OrderServiceClient(RestClient restClient) {

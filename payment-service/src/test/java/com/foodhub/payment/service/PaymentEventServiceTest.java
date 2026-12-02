@@ -155,4 +155,38 @@ class PaymentEventServiceTest {
 
         verify(paymentService).cancelPayment(paymentId);
     }
+
+    @Test
+    void consumer_deserializesOrderCancelledEventIgnoringForeignTypeHeaders() {
+        UUID orderId = UUID.randomUUID();
+        String jsonFromOrderService = """
+                {
+                  "eventId": "evt-123",
+                  "eventType": "ORDER_CANCELLED",
+                  "eventVersion": 1,
+                  "orderId": "%s",
+                  "orderNumber": "ORD-20261202-ABC123",
+                  "reason": "Cancelled by user",
+                  "occurredAt": "2026-12-02T21:00:00"
+                }
+                """.formatted(orderId);
+
+        var deserializer = new org.springframework.kafka.support.serializer.JacksonJsonDeserializer<OrderCancelledEvent>();
+        deserializer.configure(java.util.Map.of(
+                org.springframework.kafka.support.serializer.JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS, false,
+                org.springframework.kafka.support.serializer.JacksonJsonDeserializer.VALUE_DEFAULT_TYPE, OrderCancelledEvent.class.getName(),
+                org.springframework.kafka.support.serializer.JacksonJsonDeserializer.TRUSTED_PACKAGES, "com.foodhub.*"
+        ), false);
+
+        var headers = new org.apache.kafka.common.header.internals.RecordHeaders()
+                .add("__TypeId__", "com.foodhub.order.event.OrderCancelledEvent".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        OrderCancelledEvent decoded = deserializer.deserialize("order.cancelled", headers,
+                jsonFromOrderService.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertNotNull(decoded);
+        assertEquals(orderId, decoded.getOrderId());
+        assertEquals("ORD-20261202-ABC123", decoded.getOrderNumber());
+        assertEquals("Cancelled by user", decoded.getReason());
+    }
 }
