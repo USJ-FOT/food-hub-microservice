@@ -155,4 +155,12 @@ class OrderControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paymentStatus").value("PAID"));
     }
+
+    @Test
+    @DisplayName("DELETE /api/orders returns 405 Method Not Allowed")
+    void testUnsupportedMethod_Returns405() throws Exception {
+        mockMvc.perform(delete("/api/orders"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.status").value(405));
+    }
 }

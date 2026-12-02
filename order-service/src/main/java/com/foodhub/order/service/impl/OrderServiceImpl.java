@@ -328,7 +328,20 @@ public class OrderServiceImpl implements OrderService {
         CustomerOrder order = orderRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with ID: " + id));
 
-        order.setPaymentStatus(request.getPaymentStatus());
+        PaymentStatus current = order.getPaymentStatus();
+        PaymentStatus target = request.getPaymentStatus();
+
+        if (current == target) {
+            return orderMapper.toOrderResponse(order);
+        }
+        if (current == PaymentStatus.REFUNDED) {
+            return orderMapper.toOrderResponse(order);
+        }
+        if (current == PaymentStatus.PAID && (target == PaymentStatus.FAILED || target == PaymentStatus.PENDING)) {
+            return orderMapper.toOrderResponse(order);
+        }
+
+        order.setPaymentStatus(target);
         CustomerOrder updatedOrder = orderRepository.save(order);
         return orderMapper.toOrderResponse(updatedOrder);
     }
