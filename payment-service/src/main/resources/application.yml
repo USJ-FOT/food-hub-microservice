@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: payment-service
+
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/foodhub_payment_db}
+    username: ${DATABASE_USERNAME:postgres}
+    password: ${DATABASE_PASSWORD:postgres}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      acks: all
+      retries: 3
+      properties:
+        enable.idempotence: true
+        spring.json.add.type.headers: true
+    consumer:
+      group-id: ${KAFKA_CONSUMER_GROUP:foodhub-payment-group}
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+      properties:
+        spring.json.trusted.packages: "com.foodhub.*"
+
+server:
+  port: ${SERVER_PORT:8084}
+
+stripe:
+  secret-key: ${STRIPE_SECRET_KEY:}
+  webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
+  default-currency: ${STRIPE_DEFAULT_CURRENCY:LKR}
+
+foodhub:
+  order-service:
+    url: ${ORDER_SERVICE_URL:http://localhost:8083}
+  security:
+    enabled: ${PAYMENT_SECURITY_ENABLED:false}
+    api-key: ${PAYMENT_API_KEY:}
+  outbox:
+    batch-size: 50
+    poll-interval-ms: 5000
+    max-retries: 5
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
