@@ -2,13 +2,18 @@ package com.foodhub.payment.service;
 
 import com.foodhub.payment.client.OrderServiceClient;
 import com.foodhub.payment.dto.request.CreatePaymentRequest;
+import com.foodhub.payment.dto.request.RefundRequest;
 import com.foodhub.payment.dto.response.OrderSummaryDto;
 import com.foodhub.payment.dto.response.PaymentResponse;
+import com.foodhub.payment.dto.response.RefundResponse;
 import com.foodhub.payment.entity.Payment;
+import com.foodhub.payment.entity.Refund;
 import com.foodhub.payment.enums.PaymentStatus;
+import com.foodhub.payment.enums.RefundStatus;
 import com.foodhub.payment.exception.PaymentNotFoundException;
 import com.foodhub.payment.exception.PaymentProcessingException;
 import com.foodhub.payment.repository.PaymentRepository;
+import com.foodhub.payment.repository.RefundRepository;
 import com.foodhub.payment.util.CurrencyUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +42,7 @@ public class PaymentService {
     );
 
     private final PaymentRepository paymentRepository;
+    private final RefundRepository refundRepository;
     private final OrderServiceClient orderServiceClient;
     private final StripePaymentService stripePaymentService;
 
@@ -151,6 +157,128 @@ public class PaymentService {
         payment = paymentRepository.save(payment);
         log.info("Payment {} cancelled successfully", paymentId);
         return PaymentResponse.fromEntity(payment);
+    }
+
+    @Transactional
+    public RefundResponse refundPayment(UUID paymentId, RefundRequest request, String idempotencyKeyHeader) {
+        String bodyKey = request != null ? request.getIdempotencyKey() : null;
+        String resolvedIdempotencyKey = resolveIdempotencyKey(idempotencyKeyHeader, bodyKey);
+
+        if (StringUtils.hasText(resolvedIdempotencyKey)) {
+            Optional<Refund> existingRefund = refundRepository.findByIdempotencyKey(resolvedIdempotencyKey);
+            if (existingRefund.isPresent()) {
+                Payment existingPayment = findPaymentOrThrow(existingRefund.get().getPaymentId());
+                log.info("Returning existing refund {} for idempotency key {}",
+                        existingRefund.get().getId(), resolvedIdempotencyKey);
+                return RefundResponse.fromEntity(existingRefund.get(), existingPayment);
+            }
+        }
+
+        Payment payment = findPaymentOrThrow(paymentId);
+
+        if (!payment.isRefundable()) {
+            throw new PaymentProcessingException(
+                    "Payment is not eligible for refund in status: " + payment.getPaymentStatus(),
+                    HttpStatus.CONFLICT
+            );
+        }
+
+        if (!StringUtils.hasText(payment.getStripePaymentIntentId())) {
+            throw new PaymentProcessingException(
+                    "Payment does not have an associated Stripe PaymentIntent",
+                    HttpStatus.CONFLICT
+            );
+        }
+
+        BigDecimal remainingRefundable = payment.getRemainingRefundableAmount();
+        if (remainingRefundable.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new PaymentProcessingException(
+                    "Payment has already been fully refunded",
+                    HttpStatus.CONFLICT
+            );
+        }
+
+        BigDecimal refundAmount = (request != null && request.getAmount() != null)
+                ? request.getAmount()
+                : remainingRefundable;
+
+        if (refundAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new PaymentProcessingException("Refund amount must be greater than zero");
+        }
+        if (refundAmount.compareTo(remainingRefundable) > 0) {
+            throw new PaymentProcessingException(
+                    "Refund amount " + refundAmount + " exceeds remaining refundable amount " + remainingRefundable,
+                    HttpStatus.BAD_REQUEST
+            );
+        }
+
+        String reason = request != null ? request.getReason() : null;
+        String finalIdempotencyKey = StringUtils.hasText(resolvedIdempotencyKey)
+                ? resolvedIdempotencyKey
+                : "ref_" + paymentId + "_" + UUID.randomUUID();
+
+        Refund refund = Refund.builder()
+                .paymentId(payment.getId())
+                .amount(refundAmount)
+                .currency(payment.getCurrency())
+                .reason(reason)
+                .status(RefundStatus.PENDING)
+                .idempotencyKey(finalIdempotencyKey)
+                .build();
+        refund = refundRepository.save(refund);
+
+        try {
+            StripePaymentService.StripeRefundResult stripeRefund = stripePaymentService.createRefund(
+                    payment.getStripePaymentIntentId(),
+                    refundAmount,
+                    payment.getCurrency(),
+                    reason,
+                    finalIdempotencyKey
+            );
+
+            refund.setStripeRefundId(stripeRefund.refundId());
+            refund.setStatus(mapStripeRefundStatus(stripeRefund.status()));
+            refund = refundRepository.save(refund);
+
+            BigDecimal newRefundedAmount = payment.getRefundedAmount().add(refundAmount);
+            payment.setRefundedAmount(newRefundedAmount);
+            if (payment.getRemainingRefundableAmount().compareTo(BigDecimal.ZERO) == 0) {
+                payment.setPaymentStatus(PaymentStatus.REFUNDED);
+            } else {
+                payment.setPaymentStatus(PaymentStatus.PARTIALLY_REFUNDED);
+            }
+            payment = paymentRepository.save(payment);
+
+            log.info("Refund {} processed for payment {}. New payment status: {}",
+                    refund.getId(), payment.getId(), payment.getPaymentStatus());
+            return RefundResponse.fromEntity(refund, payment);
+        } catch (PaymentProcessingException ex) {
+            refund.setStatus(RefundStatus.FAILED);
+            refundRepository.save(refund);
+            throw ex;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<RefundResponse> getRefundsByPaymentId(UUID paymentId) {
+        Payment payment = findPaymentOrThrow(paymentId);
+        return refundRepository.findByPaymentIdOrderByCreatedAtDesc(paymentId)
+                .stream()
+                .map(refund -> RefundResponse.fromEntity(refund, payment))
+                .toList();
+    }
+
+    private RefundStatus mapStripeRefundStatus(String stripeStatus) {
+        if ("succeeded".equalsIgnoreCase(stripeStatus)) {
+            return RefundStatus.SUCCEEDED;
+        }
+        if ("failed".equalsIgnoreCase(stripeStatus)) {
+            return RefundStatus.FAILED;
+        }
+        if ("canceled".equalsIgnoreCase(stripeStatus)) {
+            return RefundStatus.CANCELLED;
+        }
+        return RefundStatus.PENDING;
     }
 
     public Payment findPaymentOrThrow(UUID paymentId) {

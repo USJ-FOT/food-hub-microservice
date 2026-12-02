@@ -1,8 +1,10 @@
 package com.foodhub.payment.controller;
 
 import com.foodhub.payment.dto.request.CreatePaymentRequest;
+import com.foodhub.payment.dto.request.RefundRequest;
 import com.foodhub.payment.dto.response.ApiResponse;
 import com.foodhub.payment.dto.response.PaymentResponse;
+import com.foodhub.payment.dto.response.RefundResponse;
 import com.foodhub.payment.service.PaymentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -65,5 +67,22 @@ public class PaymentController {
     public ResponseEntity<ApiResponse<PaymentResponse>> cancelPayment(@PathVariable UUID paymentId) {
         PaymentResponse response = paymentService.cancelPayment(paymentId);
         return ResponseEntity.ok(ApiResponse.success("Payment cancelled successfully", response));
+    }
+
+    @PostMapping("/{paymentId}/refund")
+    @Operation(summary = "Refund a succeeded payment (full or partial)")
+    public ResponseEntity<ApiResponse<RefundResponse>> refundPayment(
+            @PathVariable UUID paymentId,
+            @Valid @RequestBody(required = false) RefundRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        RefundResponse response = paymentService.refundPayment(paymentId, request, idempotencyKey);
+        return ResponseEntity.ok(ApiResponse.success("Refund processed successfully", response));
+    }
+
+    @GetMapping("/{paymentId}/refunds")
+    @Operation(summary = "Get refunds for a payment")
+    public ResponseEntity<ApiResponse<List<RefundResponse>>> getRefundsByPaymentId(@PathVariable UUID paymentId) {
+        List<RefundResponse> responses = paymentService.getRefundsByPaymentId(paymentId);
+        return ResponseEntity.ok(ApiResponse.success("Payment refunds retrieved successfully", responses));
     }
 }
