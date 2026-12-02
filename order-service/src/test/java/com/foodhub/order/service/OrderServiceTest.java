@@ -270,4 +270,23 @@ class OrderServiceTest {
 
         assertThrows(ResourceNotFoundException.class, () -> orderService.getOrderById(notFoundId));
     }
+
+    @Test
+    @DisplayName("Update payment status guards against invalid regressions from PAID or REFUNDED")
+    void testUpdatePaymentStatus_GuardsAgainstRegression() {
+        CustomerOrder order = new CustomerOrder();
+        order.setId(sampleOrderId);
+        order.setOrderNumber("ORD-PAY-1");
+        order.setPaymentStatus(PaymentStatus.PAID);
+
+        when(orderRepository.findById(sampleOrderId)).thenReturn(Optional.of(order));
+
+        OrderResponse res = orderService.updatePaymentStatus(
+                sampleOrderId,
+                new com.foodhub.order.dto.PaymentStatusUpdateRequest(PaymentStatus.FAILED)
+        );
+
+        assertEquals(PaymentStatus.PAID, res.getPaymentStatus());
+        verify(orderRepository, never()).save(any());
+    }
 }
