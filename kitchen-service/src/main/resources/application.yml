@@ -26,6 +26,10 @@ spring:
       ddl-auto: update
     open-in-view: false
     show-sql: false
+    properties:
+      hibernate:
+        # Load ticket items for a whole page in one IN query (avoids N+1)
+        default_batch_fetch_size: 50
 
 management:
   endpoints:
