@@ -174,4 +174,11 @@ class PaymentControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false));
     }
+
+    @Test
+    void unsupportedMethod_returns405() throws Exception {
+        mockMvc.perform(get("/api/v1/payments"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.success").value(false));
+    }
 }
