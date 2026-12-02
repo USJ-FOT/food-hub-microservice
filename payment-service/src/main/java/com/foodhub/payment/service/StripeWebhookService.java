@@ -9,9 +9,11 @@ import com.foodhub.payment.exception.PaymentProcessingException;
 import com.foodhub.payment.repository.PaymentRepository;
 import com.foodhub.payment.repository.ProcessedWebhookEventRepository;
 import com.foodhub.payment.util.CurrencyUtils;
+import com.stripe.exception.EventDataObjectDeserializationException;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.Charge;
 import com.stripe.model.Event;
+import com.stripe.model.EventDataObjectDeserializer;
 import com.stripe.model.PaymentIntent;
 import com.stripe.model.StripeObject;
 import com.stripe.net.Webhook;
@@ -145,7 +147,7 @@ public class StripeWebhookService {
     }
 
     private void handleChargeRefunded(Event event) {
-        Optional<StripeObject> objectOpt = event.getDataObjectDeserializer().getObject();
+        Optional<StripeObject> objectOpt = deserializeEventObject(event);
         if (objectOpt.isEmpty() || !(objectOpt.get() instanceof Charge charge)) {
             log.warn("Unable to deserialize Charge from Stripe event {}", event.getId());
             return;
@@ -176,12 +178,26 @@ public class StripeWebhookService {
     }
 
     private Optional<PaymentIntent> extractPaymentIntent(Event event) {
-        Optional<StripeObject> objectOpt = event.getDataObjectDeserializer().getObject();
+        Optional<StripeObject> objectOpt = deserializeEventObject(event);
         if (objectOpt.isPresent() && objectOpt.get() instanceof PaymentIntent intent) {
             return Optional.of(intent);
         }
         log.warn("Unable to deserialize PaymentIntent from Stripe event {}", event.getId());
         return Optional.empty();
+    }
+
+    private Optional<StripeObject> deserializeEventObject(Event event) {
+        EventDataObjectDeserializer deserializer = event.getDataObjectDeserializer();
+        Optional<StripeObject> objectOpt = deserializer.getObject();
+        if (objectOpt.isPresent()) {
+            return objectOpt;
+        }
+        try {
+            return Optional.ofNullable(deserializer.deserializeUnsafe());
+        } catch (EventDataObjectDeserializationException ex) {
+            log.warn("Failed to deserialize Stripe event {} data object: {}", event.getId(), ex.getMessage());
+            return Optional.empty();
+        }
     }
 
     private String truncate(String value, int maxLen) {
