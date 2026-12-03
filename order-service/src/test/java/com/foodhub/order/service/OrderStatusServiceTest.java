@@ -4,8 +4,10 @@ import com.foodhub.order.dto.OrderResponse;
 import com.foodhub.order.dto.OrderStatusResponse;
 import com.foodhub.order.dto.OrderStatusUpdateRequest;
 import com.foodhub.order.entity.CustomerOrder;
+import com.foodhub.order.entity.OrderItem;
 import com.foodhub.order.enums.FulfillmentType;
 import com.foodhub.order.enums.OrderStatus;
+import com.foodhub.order.event.OrderConfirmedEvent;
 import com.foodhub.order.exception.InvalidOrderException;
 import com.foodhub.order.exception.ResourceNotFoundException;
 import com.foodhub.order.mapper.OrderMapper;
@@ -16,11 +18,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -92,6 +96,43 @@ class OrderStatusServiceTest {
                 deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.REJECTED));
 
         assertEquals(OrderStatus.REJECTED, response.getOrderStatus());
+    }
+
+    @Test
+    @DisplayName("CONFIRMED publishes order.confirmed with items and schedule for the kitchen")
+    void testConfirmPublishesOrderConfirmedEvent() {
+        LocalDateTime scheduledFor = LocalDateTime.of(2026, 12, 24, 18, 30);
+        deliveryOrder.setSpecialInstructions("No nuts");
+        deliveryOrder.setScheduledOrder(true);
+        deliveryOrder.setScheduledFor(scheduledFor);
+        deliveryOrder.addItem(new OrderItem(UUID.randomUUID(), "Chicken Kottu", new BigDecimal("1200.00"),
+                2, "Extra spicy", new BigDecimal("2400.00")));
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+        when(orderRepository.save(deliveryOrder)).thenReturn(deliveryOrder);
+
+        orderStatusService.updateOrderStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.CONFIRMED));
+
+        ArgumentCaptor<OrderConfirmedEvent> captor = ArgumentCaptor.forClass(OrderConfirmedEvent.class);
+        verify(orderEventProducer).sendOrderConfirmedEvent(captor.capture());
+        OrderConfirmedEvent event = captor.getValue();
+        assertEquals(deliveryOrderId, event.getOrderId());
+        assertEquals("No nuts", event.getSpecialInstructions());
+        assertEquals(scheduledFor, event.getScheduledFor());
+        assertEquals(1, event.getItems().size());
+        assertEquals("Chicken Kottu", event.getItems().get(0).getMenuItemName());
+        assertEquals(2, event.getItems().get(0).getQuantity());
+        assertEquals("Extra spicy", event.getItems().get(0).getSpecialInstructions());
+    }
+
+    @Test
+    @DisplayName("Statuses other than CONFIRMED do not publish order.confirmed")
+    void testNonConfirmTransitionDoesNotPublishOrderConfirmedEvent() {
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+        when(orderRepository.save(deliveryOrder)).thenReturn(deliveryOrder);
+
+        orderStatusService.updateOrderStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.REJECTED));
+
+        verify(orderEventProducer, never()).sendOrderConfirmedEvent(any());
     }
 
     @Test

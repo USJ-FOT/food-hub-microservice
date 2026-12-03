@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   kafka:
     image: apache/kafka:4.4.0
@@ -9,12 +7,59 @@ services:
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      # PLAINTEXT (localhost:9092) is for services run on the host;
+      # INTERNAL (kafka:29092) is for services running in this compose network.
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,INTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,INTERNAL://kafka:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
     restart: unless-stopped
+
+  # PostgreSQL for the Kitchen Service (kitchen_db).
+  # Credentials come from a .env file next to this compose file (see kitchen-service/.env.example).
+  kitchen-db:
+    image: postgres:17-alpine
+    container_name: foodhub-kitchen-db
+    environment:
+      POSTGRES_DB: kitchen_db
+      POSTGRES_USER: ${KITCHEN_DB_USER:?Set KITCHEN_DB_USER in .env}
+      POSTGRES_PASSWORD: ${KITCHEN_DB_PASSWORD:?Set KITCHEN_DB_PASSWORD in .env}
+    ports:
+      # Bound to localhost only; 5433 avoids clashing with a local PostgreSQL on 5432
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - kitchen-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d kitchen_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  kitchen-service:
+    build: ./kitchen-service
+    container_name: foodhub-kitchen-service
+    depends_on:
+      kitchen-db:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    environment:
+      SERVER_PORT: 8086
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      DB_URL: jdbc:postgresql://kitchen-db:5432/kitchen_db
+      DB_USERNAME: ${KITCHEN_DB_USER:?Set KITCHEN_DB_USER in .env}
+      DB_PASSWORD: ${KITCHEN_DB_PASSWORD:?Set KITCHEN_DB_PASSWORD in .env}
+      FULFILMENT_SERVICE_URL: ${FULFILMENT_SERVICE_URL:-http://host.docker.internal:8085}
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
+    ports:
+      - "8086:8086"
+    restart: unless-stopped
+
+volumes:
+  kitchen-db-data:

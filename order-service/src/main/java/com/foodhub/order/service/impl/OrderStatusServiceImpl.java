@@ -6,6 +6,8 @@ import com.foodhub.order.dto.OrderStatusUpdateRequest;
 import com.foodhub.order.entity.CustomerOrder;
 import com.foodhub.order.enums.FulfillmentType;
 import com.foodhub.order.enums.OrderStatus;
+import com.foodhub.order.event.OrderConfirmedEvent;
+import com.foodhub.order.event.OrderItemEventDto;
 import com.foodhub.order.event.OrderStatusUpdatedEvent;
 import com.foodhub.order.exception.InvalidOrderException;
 import com.foodhub.order.exception.ResourceNotFoundException;
@@ -19,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -83,7 +86,40 @@ public class OrderStatusServiceImpl implements OrderStatusService {
                     updatedOrder.getOrderNumber(), e.getMessage(), e);
         }
 
+        if (updatedOrder.getOrderStatus() == OrderStatus.CONFIRMED) {
+            publishOrderConfirmedEvent(updatedOrder);
+        }
+
         return response;
+    }
+
+    /** Tells kitchen-service (via Kafka) that a confirmed order is ready to be prepared. */
+    private void publishOrderConfirmedEvent(CustomerOrder order) {
+        try {
+            List<OrderItemEventDto> items = order.getItems().stream()
+                    .map(item -> new OrderItemEventDto(
+                            item.getMenuItemId(),
+                            item.getMenuItemName(),
+                            item.getUnitPrice(),
+                            item.getQuantity(),
+                            item.getSpecialInstructions(),
+                            item.getLineTotal()
+                    ))
+                    .toList();
+
+            orderEventProducer.sendOrderConfirmedEvent(new OrderConfirmedEvent(
+                    order.getId(),
+                    order.getOrderNumber(),
+                    order.getFulfillmentType() != null ? order.getFulfillmentType().name() : null,
+                    order.getSpecialInstructions(),
+                    order.getScheduledOrder(),
+                    order.getScheduledFor(),
+                    items
+            ));
+        } catch (Exception e) {
+            log.error("Failed to publish OrderConfirmedEvent for order {}: {}",
+                    order.getOrderNumber(), e.getMessage(), e);
+        }
     }
 
     /**
