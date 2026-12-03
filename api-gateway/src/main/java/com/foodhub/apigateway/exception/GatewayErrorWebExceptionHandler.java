@@ -2,6 +2,8 @@ package com.foodhub.apigateway.exception;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.cloud.gateway.route.Route;
+import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpStatus;
@@ -30,6 +32,9 @@ public class GatewayErrorWebExceptionHandler implements WebExceptionHandler {
             return Mono.error(ex);
         }
 
+        Route route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
+        String service = route != null ? route.getId() : "Target microservice";
+
         HttpStatus status = HttpStatus.INTERNAL_SERVER_ERROR;
         String message = "An unexpected error occurred in API Gateway";
 
@@ -37,12 +42,19 @@ public class GatewayErrorWebExceptionHandler implements WebExceptionHandler {
             HttpStatus resolved = HttpStatus.resolve(rse.getStatusCode().value());
             status = resolved != null ? resolved : HttpStatus.INTERNAL_SERVER_ERROR;
             message = rse.getReason() != null ? rse.getReason() : rse.getMessage();
+            if (status == HttpStatus.GATEWAY_TIMEOUT) {
+                message = service + " timed out. Please try again later.";
+            } else if (status == HttpStatus.SERVICE_UNAVAILABLE) {
+                message = service + " is currently unavailable. Please try again later.";
+            } else if (status == HttpStatus.NOT_FOUND && message.startsWith("No static resource")) {
+                message = "No gateway route is configured for this path.";
+            }
         } else if (hasCause(ex, TimeoutException.class)) {
             status = HttpStatus.GATEWAY_TIMEOUT;
-            message = "Target microservice timed out. Please try again later.";
+            message = service + " timed out. Please try again later.";
         } else if (isServiceUnavailable(ex)) {
             status = HttpStatus.SERVICE_UNAVAILABLE;
-            message = "Target microservice is currently unavailable. Please try again later.";
+            message = service + " is currently unavailable. Please try again later.";
         }
 
         String path = exchange.getRequest().getPath().value();

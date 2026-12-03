@@ -22,14 +22,15 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
-    void configuredRoutesIncludeMenuOrderAndPaymentServices() {
+    void configuredRoutesIncludeAllServices() {
         Map<String, Route> routesById = routeLocator.getRoutes()
                 .collectList()
                 .block()
                 .stream()
                 .collect(Collectors.toMap(Route::getId, route -> route));
 
-        assertThat(routesById).containsKeys("menu-service", "order-service", "payment-service");
+        assertThat(routesById).containsKeys("user-service", "menu-service", "order-service", "payment-service");
+        assertThat(routesById.get("user-service").getUri().toString()).isEqualTo("http://localhost:8081");
         assertThat(routesById.get("menu-service").getUri().toString()).isEqualTo("http://localhost:8082");
         assertThat(routesById.get("order-service").getUri().toString()).isEqualTo("http://localhost:8083");
         assertThat(routesById.get("payment-service").getUri().toString()).isEqualTo("http://localhost:8084");

@@ -12,7 +12,17 @@ spring:
             locator:
               enabled: false
               lower-case-service-id: true
+          httpclient:
+            connect-timeout: 5000
+            response-timeout: 30s
+          default-filters:
+            # user-service also sets CORS headers; browsers reject duplicated values.
+            - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
           routes:
+            - id: user-service
+              uri: ${USER_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/auth/**
             - id: menu-service
               uri: ${MENU_SERVICE_URL:http://localhost:8082}
               predicates:
@@ -26,6 +36,8 @@ spring:
               predicates:
                 - Path=/api/v1/payments/**
           globalcors:
+            # Also answer CORS for unmatched requests, so the browser can read error responses.
+            add-to-simple-url-handler-mapping: true
             cors-configurations:
               '[/**]':
                 allowedOrigins: "*"
