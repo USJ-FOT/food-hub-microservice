@@ -1,5 +1,6 @@
 package com.foodhub.userservice.entity;
 
+import java.util.UUID;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 import lombok.AllArgsConstructor;
@@ -14,9 +15,9 @@ import java.io.Serializable;
 @AllArgsConstructor
 public class UserRoleId implements Serializable {
 
-    @Column(name = "user_id", columnDefinition = "UUID")
-    private String userId;
+    @Column(name = "user_id")
+    private UUID userId;
 
-    @Column(name = "role_id", columnDefinition = "UUID")
-    private String roleId;
+    @Column(name = "role_id")
+    private UUID roleId;
 }

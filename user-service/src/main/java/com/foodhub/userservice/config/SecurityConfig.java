@@ -22,8 +22,11 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        http.authorizeHttpRequests(auth -> auth
+        http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/auth/**"))
+                .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
+                                "/api/auth/**",
+                                "/error",
                                 "/api/health",
                                 "/actuator/health",
                                 "/actuator/info",

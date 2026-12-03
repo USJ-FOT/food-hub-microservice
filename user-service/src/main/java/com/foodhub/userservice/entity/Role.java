@@ -1,5 +1,6 @@
 package com.foodhub.userservice.entity;
 
+import java.util.UUID;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -19,8 +20,7 @@ public class Role {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
-    @Column(columnDefinition = "UUID")
-    private String id;
+    private UUID id;
 
     @Column(nullable = false, unique = true, length = 50)
     private String name;

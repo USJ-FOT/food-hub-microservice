@@ -1,5 +1,6 @@
 package com.foodhub.userservice.entity;
 
+import java.util.UUID;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -22,8 +23,7 @@ public class User {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
-    @Column(columnDefinition = "UUID")
-    private String id;
+    private UUID id;
 
     @Column(name = "first_name", nullable = false, length = 100)
     private String firstName;
