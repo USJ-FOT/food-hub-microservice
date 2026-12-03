@@ -1,0 +1,56 @@
+server:
+  port: ${SERVER_PORT:8085}
+  error:
+    # Never leak stack traces or exception details to clients
+    include-stacktrace: never
+    include-message: never
+
+spring:
+  application:
+    name: fulfilment-service
+
+  # Database (fulfilment_db). URL and username have local defaults; the password
+  # deliberately has none, so startup fails fast if it is missing.
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5434/fulfilment_db}
+    username: ${DB_USERNAME:fulfilment_user}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 5000
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    show-sql: false
+
+  jackson:
+    deserialization:
+      # Reject unknown JSON fields (e.g. a client trying to set "status" or "id")
+      fail-on-unknown-properties: true
+
+# order.created events from order-service give each order's fulfilment type and address
+foodhub:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer-group: ${KAFKA_CONSUMER_GROUP:foodhub-fulfilment-group}
+    auto-startup: ${KAFKA_CONSUMER_ENABLED:true}
+
+springdoc:
+  # Swagger UI / OpenAPI docs are off unless explicitly enabled (e.g. locally)
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never

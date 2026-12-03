@@ -29,6 +29,10 @@ spring:
               uri: ${KITCHEN_SERVICE_URL:http://localhost:8086}
               predicates:
                 - Path=/api/kitchen/**
+            - id: fulfilment-service
+              uri: ${FULFILMENT_SERVICE_URL:http://localhost:8085}
+              predicates:
+                - Path=/api/fulfilment/**
           globalcors:
             cors-configurations:
               '[/**]':
