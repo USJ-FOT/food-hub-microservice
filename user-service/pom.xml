@@ -62,6 +62,13 @@
         <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
 
+    <!-- OpenAPI / Swagger UI -->
+    <dependency>
+        <groupId>org.springdoc</groupId>
+        <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+        <version>3.2.0</version>
+    </dependency>
+
 	<!-- Resend Java SDK (transactional email) -->
 	<dependency>
 		<groupId>com.resend</groupId>
