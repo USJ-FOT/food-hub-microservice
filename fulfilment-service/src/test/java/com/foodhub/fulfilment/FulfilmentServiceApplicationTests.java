@@ -1,5 +1,10 @@
 package com.foodhub.fulfilment;
 
+import com.foodhub.fulfilment.dto.AssignStaffRequest;
+import com.foodhub.fulfilment.dto.DeliveryStaffRequest;
+import com.foodhub.fulfilment.dto.FulfilmentRequest;
+import com.foodhub.fulfilment.dto.FulfilmentResponse;
+import com.foodhub.fulfilment.dto.FulfilmentStatusUpdateRequest;
 import com.foodhub.fulfilment.entity.DeliveryStaff;
 import com.foodhub.fulfilment.entity.Fulfilment;
 import com.foodhub.fulfilment.entity.OrderDeliveryInfo;
@@ -8,6 +13,8 @@ import com.foodhub.fulfilment.enums.FulfilmentType;
 import com.foodhub.fulfilment.repository.DeliveryStaffRepository;
 import com.foodhub.fulfilment.repository.FulfilmentRepository;
 import com.foodhub.fulfilment.repository.OrderDeliveryInfoRepository;
+import com.foodhub.fulfilment.service.DeliveryStaffService;
+import com.foodhub.fulfilment.service.FulfilmentService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +48,12 @@ class FulfilmentServiceApplicationTests {
 
     @Autowired
     private OrderDeliveryInfoRepository deliveryInfoRepository;
+
+    @Autowired
+    private FulfilmentService fulfilmentService;
+
+    @Autowired
+    private DeliveryStaffService staffService;
 
     @AfterEach
     void cleanUp() {
@@ -126,6 +139,45 @@ class FulfilmentServiceApplicationTests {
                 .getTotalElements()).isZero();
         assertThat(staffRepository.findByAvailable(true, page).getContent())
                 .extracting(DeliveryStaff::getName).containsExactly("Free");
+    }
+
+    @Test
+    void fullDeliveryFlowFromOrderCreatedDetailsFreesTheCourierAtTheEnd() {
+        UUID orderId = UUID.randomUUID();
+        fulfilmentService.recordOrderDetails(orderId, FulfilmentType.DELIVERY, "5 Lake Rd");
+        UUID staffId = staffService.createStaff(new DeliveryStaffRequest("Nimal", "+94771234567")).getId();
+
+        // What kitchen-service sends: only the orderId (plus ticket id / readyAt)
+        FulfilmentResponse created = fulfilmentService.createFulfilment(new FulfilmentRequest(orderId, null, null));
+        assertThat(created.getStatus()).isEqualTo(FulfilmentStatus.UNASSIGNED);
+        assertThat(created.getDeliveryAddress()).isEqualTo("5 Lake Rd");
+
+        fulfilmentService.assignStaff(created.getId(), new AssignStaffRequest(staffId));
+        assertThat(staffRepository.findById(staffId).orElseThrow().isAvailable()).isFalse();
+
+        fulfilmentService.updateStatus(created.getId(), new FulfilmentStatusUpdateRequest(FulfilmentStatus.OUT_FOR_DELIVERY));
+        FulfilmentResponse delivered = fulfilmentService.updateStatus(created.getId(),
+                new FulfilmentStatusUpdateRequest(FulfilmentStatus.DELIVERED));
+
+        assertThat(delivered.getStatus()).isEqualTo(FulfilmentStatus.DELIVERED);
+        assertThat(fulfilmentService.getByOrderId(orderId).getStatus()).isEqualTo(FulfilmentStatus.DELIVERED);
+        assertThat(staffRepository.findById(staffId).orElseThrow().isAvailable()).as("courier freed").isTrue();
+        assertThat(staffService.listStaffOrders(staffId, 0, 10).getContent())
+                .extracting(FulfilmentResponse::getOrderId).containsExactly(orderId);
+    }
+
+    @Test
+    void fullCollectionFlow() {
+        UUID orderId = UUID.randomUUID();
+        FulfilmentResponse created = fulfilmentService.createFulfilment(
+                new FulfilmentRequest(orderId, FulfilmentType.COLLECTION, null));
+        assertThat(created.getStatus()).isEqualTo(FulfilmentStatus.AWAITING_COLLECTION);
+
+        fulfilmentService.updateStatus(created.getId(), new FulfilmentStatusUpdateRequest(FulfilmentStatus.COLLECTED));
+
+        assertThat(fulfilmentService.getByOrderId(orderId).getStatus()).isEqualTo(FulfilmentStatus.COLLECTED);
+        assertThat(fulfilmentService.listFulfilments(FulfilmentStatus.COLLECTED, FulfilmentType.COLLECTION, 0, 10)
+                .getTotalElements()).isEqualTo(1);
     }
 
     @Test

@@ -7,3 +7,8 @@ spring:
   jpa:
     hibernate:
       ddl-auto: create-drop
+
+foodhub:
+  kafka:
+    # No broker in tests: the listener is created but never started
+    auto-startup: false

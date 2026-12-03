@@ -32,6 +32,13 @@ spring:
       # Reject unknown JSON fields (e.g. a client trying to set "status" or "id")
       fail-on-unknown-properties: true
 
+# order.created events from order-service give each order's fulfilment type and address
+foodhub:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer-group: ${KAFKA_CONSUMER_GROUP:foodhub-fulfilment-group}
+    auto-startup: ${KAFKA_CONSUMER_ENABLED:true}
+
 springdoc:
   # Swagger UI / OpenAPI docs are off unless explicitly enabled (e.g. locally)
   api-docs:
