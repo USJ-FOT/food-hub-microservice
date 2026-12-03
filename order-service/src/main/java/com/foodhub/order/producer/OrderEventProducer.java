@@ -2,6 +2,7 @@ package com.foodhub.order.producer;
 
 import com.foodhub.order.config.KafkaTopicConfig;
 import com.foodhub.order.event.OrderCancelledEvent;
+import com.foodhub.order.event.OrderConfirmedEvent;
 import com.foodhub.order.event.OrderCreatedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +49,23 @@ public class OrderEventProducer {
                                 event.getOrderNumber(), ex.getMessage(), ex);
                     } else {
                         log.info("Successfully published OrderCancelledEvent for order {} at offset {}",
+                                event.getOrderNumber(), result.getRecordMetadata().offset());
+                    }
+                });
+    }
+
+    public void sendOrderConfirmedEvent(OrderConfirmedEvent event) {
+        String key = event.getOrderId() != null ? String.valueOf(event.getOrderId()) : event.getOrderNumber();
+        log.info("Publishing OrderConfirmedEvent to topic '{}' with key '{}': Order ID {}",
+                KafkaTopicConfig.TOPIC_ORDER_CONFIRMED, key, event.getOrderId());
+
+        kafkaTemplate.send(KafkaTopicConfig.TOPIC_ORDER_CONFIRMED, key, event)
+                .whenComplete((result, ex) -> {
+                    if (ex != null) {
+                        log.error("Failed to publish OrderConfirmedEvent for order {}: {}",
+                                event.getOrderNumber(), ex.getMessage(), ex);
+                    } else {
+                        log.info("Successfully published OrderConfirmedEvent for order {} at offset {}",
                                 event.getOrderNumber(), result.getRecordMetadata().offset());
                     }
                 });

@@ -25,6 +25,10 @@ spring:
               uri: ${PAYMENT_SERVICE_URL:http://localhost:8084}
               predicates:
                 - Path=/api/v1/payments/**
+            - id: kitchen-service
+              uri: ${KITCHEN_SERVICE_URL:http://localhost:8086}
+              predicates:
+                - Path=/api/kitchen/**
           globalcors:
             cors-configurations:
               '[/**]':

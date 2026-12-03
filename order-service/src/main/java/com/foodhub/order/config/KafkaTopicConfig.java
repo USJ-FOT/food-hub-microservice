@@ -10,6 +10,15 @@ public class KafkaTopicConfig {
 
     public static final String TOPIC_ORDER_CREATED = "order.created";
     public static final String TOPIC_ORDER_CANCELLED = "order.cancelled";
+    public static final String TOPIC_ORDER_CONFIRMED = "order.confirmed";
+
+    @Bean
+    public NewTopic orderConfirmedTopic() {
+        return TopicBuilder.name(TOPIC_ORDER_CONFIRMED)
+                .partitions(3)
+                .replicas(1)
+                .build();
+    }
 
     @Bean
     public NewTopic orderCreatedTopic() {

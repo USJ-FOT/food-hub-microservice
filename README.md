@@ -73,6 +73,7 @@ FoodHub uses an asynchronous, event-driven microservices architecture powered by
 | **API Gateway** | `8080` | `api-gateway` | Spring Cloud Gateway (WebFlux) | Single client entry point, direct service routing, CORS |
 | **Menu Service** | `8082` | `menu-service` | Spring Boot 4.1.2, JPA, Kafka | Food catalog, pricing, availability toggling, event publishing |
 | **Order Service** | `8083` | `order-service` | Spring Boot 4.1.2, JPA, Kafka | Order placement via local menu projection, status workflow, order events |
+| **Kitchen Service** | `8086` | `kitchen-service` | Spring Boot 4.1.2, JPA, PostgreSQL | Kitchen tickets for confirmed orders, preparation status, fulfilment hand-off |
 
 ---
 
@@ -88,6 +89,7 @@ Kafka Broker: `localhost:9092` (Docker container: `foodhub-kafka`).
 | `menu.item.deleted` | 3 | `menu-service` | `order-service` (`foodhub-order-menu-group`) | Marks item unavailable in projection |
 | `order.created` | 3 | `order-service` | *(Future services)* | Emits full order details when submitted |
 | `order.cancelled` | 3 | `order-service` | *(Future services)* | Emits order cancellation notifications |
+| `order.confirmed` | 3 | `order-service` | `kitchen-service` (`foodhub-kitchen-group`) | Emitted when an order becomes CONFIRMED: items, special instructions, scheduled time (no customer personal data). Creates the kitchen ticket |
 
 ---
 
@@ -141,3 +143,67 @@ Kafka Broker: `localhost:9092` (Docker container: `foodhub-kafka`).
    cd D:\foodhub-project\api-gateway
    .\mvnw.cmd spring-boot:run
    ```
+
+---
+
+## 7. Kitchen Service (`:8086`)
+
+Kitchen staff see each confirmed order's items, quantities, customizations and special
+instructions, prepare it, and move its ticket through **RECEIVED → PREPARING → READY**.
+Restaurant staff can read the latest status by ticket ID or order ID. Scheduled orders are
+listed earliest first.
+
+Tickets are created **automatically**: when an order is set to CONFIRMED
+(`PATCH /api/orders/{id}/status`), order-service publishes `order.confirmed` and kitchen-service
+creates a RECEIVED ticket. Redelivered events are ignored (one ticket per order); invalid or
+malformed events are logged and skipped. `POST /api/kitchen/tickets` remains for manual creation.
+
+Through the API Gateway, all endpoints are also available at `http://localhost:8080/api/kitchen/**`.
+
+### 7.1 Endpoints
+- `POST  /api/kitchen/tickets` - Create a ticket for a confirmed order (one per `orderId`; duplicate → `409`)
+- `GET   /api/kitchen/tickets?status=&page=&size=` - List tickets, oldest first (`size` ≤ 100)
+- `GET   /api/kitchen/tickets/{id}` - Get a ticket with its items
+- `GET   /api/kitchen/tickets/order/{orderId}` - Get the ticket / latest status for an order
+- `GET   /api/kitchen/tickets/scheduled?status=&page=&size=` - Scheduled tickets, sorted by `scheduledTime`
+- `PATCH /api/kitchen/tickets/{id}/status` - Advance status; only `RECEIVED→PREPARING→READY` (anything else → `409`)
+
+Errors use one JSON shape: `timestamp`, `status`, `error`, `message`, `path`, `requestId`, and `errors` (per-field, for validation).
+
+When a ticket becomes **READY**, the service calls the Delivery & Fulfilment Service
+(`POST {FULFILMENT_SERVICE_URL}/api/fulfilment/orders`) after the change is committed. If that
+service is unreachable or rejects the call, the failure is logged and the ticket stays READY.
+
+### 7.2 Environment variables (names only; see `kitchen-service/.env.example`)
+| Variable | Purpose |
+|---|---|
+| `SERVER_PORT` | HTTP port (default `8086`) |
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | PostgreSQL `kitchen_db` connection (no default password: startup fails if missing) |
+| `FULFILMENT_SERVICE_URL` | Base URL of the Fulfilment Service (default `http://localhost:8085`) |
+| `FULFILMENT_CONNECT_TIMEOUT`, `FULFILMENT_READ_TIMEOUT` | HTTP timeouts for the fulfilment call |
+| `API_DOCS_ENABLED` | Enables Swagger UI at `/swagger-ui.html` (default `false`) |
+| `KAFKA_BOOTSTRAP_SERVERS` | Kafka broker (default `localhost:9092`; `kafka:29092` inside docker compose) |
+| `KAFKA_CONSUMER_GROUP` | Consumer group for `order.confirmed` (default `foodhub-kitchen-group`) |
+| `KAFKA_CONSUMER_ENABLED` | Set `false` to run without Kafka (manual ticket creation only) |
+| `KITCHEN_DB_USER`, `KITCHEN_DB_PASSWORD` | docker compose only: credentials for the `kitchen-db` container |
+
+### 7.3 Run
+**With Docker** (PostgreSQL + service): create a `.env` next to `docker-compose.yml` with
+`KITCHEN_DB_USER` and `KITCHEN_DB_PASSWORD`, then:
+```powershell
+docker compose up -d --build kafka kitchen-db kitchen-service
+```
+
+**Locally**: start only the database with `docker compose up -d kitchen-db`, set the variables from
+`.env.example` (`DB_URL=jdbc:postgresql://localhost:5433/kitchen_db`), then:
+```powershell
+cd kitchen-service
+.\mvnw.cmd spring-boot:run
+```
+
+### 7.4 Tests
+```powershell
+cd kitchen-service
+.\mvnw.cmd test
+```
+Tests use an in-memory H2 database, so they need neither PostgreSQL nor the Fulfilment Service.

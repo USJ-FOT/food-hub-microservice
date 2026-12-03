@@ -1,5 +1,6 @@
 server:
-  port: ${SERVER_PORT:8084}
+  # 8084 is taken by payment-service, 8085 is reserved for the Fulfilment Service
+  port: ${SERVER_PORT:8086}
   error:
     # Never leak stack traces or exception details to clients
     include-stacktrace: never
@@ -42,6 +43,11 @@ foodhub:
     base-url: ${FULFILMENT_SERVICE_URL:http://localhost:8085}
     connect-timeout: ${FULFILMENT_CONNECT_TIMEOUT:2s}
     read-timeout: ${FULFILMENT_READ_TIMEOUT:3s}
+  # order.confirmed events from order-service create kitchen tickets automatically
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer-group: ${KAFKA_CONSUMER_GROUP:foodhub-kitchen-group}
+    auto-startup: ${KAFKA_CONSUMER_ENABLED:true}
 
 springdoc:
   # Swagger UI / OpenAPI docs are off unless explicitly enabled (e.g. locally)
