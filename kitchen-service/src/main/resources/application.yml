@@ -1,0 +1,65 @@
+server:
+  port: ${SERVER_PORT:8084}
+  error:
+    # Never leak stack traces or exception details to clients
+    include-stacktrace: never
+    include-message: never
+
+spring:
+  application:
+    name: kitchen-service
+
+  # Database (kitchen_db). Credentials come only from environment variables:
+  # there is deliberately no default password, so startup fails fast if it is missing.
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/kitchen_db}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 5000
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    show-sql: false
+    properties:
+      hibernate:
+        # Load ticket items for a whole page in one IN query (avoids N+1)
+        default_batch_fetch_size: 50
+
+  jackson:
+    deserialization:
+      # Reject unknown JSON fields (e.g. a client trying to set "status" or "id")
+      fail-on-unknown-properties: true
+
+# Delivery & Fulfilment Service, notified when a ticket becomes READY
+foodhub:
+  fulfilment:
+    base-url: ${FULFILMENT_SERVICE_URL:http://localhost:8085}
+    connect-timeout: ${FULFILMENT_CONNECT_TIMEOUT:2s}
+    read-timeout: ${FULFILMENT_READ_TIMEOUT:3s}
+
+springdoc:
+  # Swagger UI / OpenAPI docs are off unless explicitly enabled (e.g. locally)
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:false}
+
+logging:
+  pattern:
+    # Correlation id from RequestIdFilter on every log line
+    level: "%5p [%X{requestId:-}]"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
