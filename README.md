@@ -74,6 +74,7 @@ FoodHub uses an asynchronous, event-driven microservices architecture powered by
 | **Menu Service** | `8082` | `menu-service` | Spring Boot 4.1.2, JPA, Kafka | Food catalog, pricing, availability toggling, event publishing |
 | **Order Service** | `8083` | `order-service` | Spring Boot 4.1.2, JPA, Kafka | Order placement via local menu projection, status workflow, order events |
 | **Kitchen Service** | `8086` | `kitchen-service` | Spring Boot 4.1.2, JPA, PostgreSQL | Kitchen tickets for confirmed orders, preparation status, fulfilment hand-off |
+| **Fulfilment Service** | `8085` | `fulfilment-service` | Spring Boot 4.1.2, JPA, PostgreSQL, Kafka | Customer collection, delivery staff assignment, delivery status |
 
 ---
 
@@ -87,7 +88,7 @@ Kafka Broker: `localhost:9092` (Docker container: `foodhub-kafka`).
 | `menu.item.updated` | 3 | `menu-service` | `order-service` (`foodhub-order-menu-group`) | Updates name, description, price, and category |
 | `menu.item.availability-changed` | 3 | `menu-service` | `order-service` (`foodhub-order-menu-group`) | Toggles item availability (true/false) |
 | `menu.item.deleted` | 3 | `menu-service` | `order-service` (`foodhub-order-menu-group`) | Marks item unavailable in projection |
-| `order.created` | 3 | `order-service` | *(Future services)* | Emits full order details when submitted |
+| `order.created` | 3 | `order-service` | `fulfilment-service` (`foodhub-fulfilment-group`) | Emits full order details when submitted; fulfilment keeps only the fulfilment type and delivery address |
 | `order.cancelled` | 3 | `order-service` | *(Future services)* | Emits order cancellation notifications |
 | `order.confirmed` | 3 | `order-service` | `kitchen-service` (`foodhub-kitchen-group`) | Emitted when an order becomes CONFIRMED: items, special instructions, scheduled time (no customer personal data). Creates the kitchen ticket |
 
@@ -207,3 +208,66 @@ cd kitchen-service
 .\mvnw.cmd test
 ```
 Tests use an in-memory H2 database, so they need neither PostgreSQL nor the Fulfilment Service.
+
+---
+
+## 8. Delivery & Fulfilment Service (`:8085`)
+
+Takes over once an order is **READY**. The fulfilment type decides what happens:
+
+- **COLLECTION**: `AWAITING_COLLECTION → COLLECTED` when the customer picks it up.
+- **DELIVERY**: `UNASSIGNED → ASSIGNED → OUT_FOR_DELIVERY → DELIVERED`. Restaurant staff assign an
+  available delivery staff member (who becomes unavailable); the courier moves it out for delivery and
+  marks it delivered (which makes them available again). The final status stays recorded for customer lookup.
+
+Invalid transitions return `409`. Each step moves one status forward; final statuses cannot change.
+
+**How records are created:** when a kitchen ticket becomes READY, kitchen-service calls
+`POST /api/fulfilment/orders` with `{orderId, kitchenTicketId, readyAt}`. The fulfilment type and delivery
+address come from order-service's `order.created` event, which this service consumes and keeps as a small
+local copy (order ID, type, address only; no customer name, email or phone). It never reads another
+service's database. `type` and `deliveryAddress` can also be given in the request for manual creation.
+
+### 8.1 Endpoints
+`{orderId}` is order-service's order ID; `{id}` is the fulfilment record ID returned on create.
+- `POST  /api/fulfilment/orders` - Create a record (DELIVERY without address → `400`; duplicate `orderId` → `409`; type unknown → `422`)
+- `GET   /api/fulfilment/orders/{orderId}` - Customer/restaurant status lookup
+- `GET   /api/fulfilment/orders?status=&type=&page=&size=` - List, oldest first (`size` ≤ 100)
+- `PATCH /api/fulfilment/orders/{id}/assign` - Body `{"staffId": "..."}`; only UNASSIGNED deliveries, only available staff (else `409`)
+- `PATCH /api/fulfilment/orders/{id}/status` - Body `{"status": "..."}`; COLLECTED, OUT_FOR_DELIVERY or DELIVERED
+- `POST  /api/fulfilment/delivery-staff` - Body `{"name": "...", "phone": "+9477..."}`; starts available (duplicate phone → `409`)
+- `GET   /api/fulfilment/delivery-staff?available=true` - Staff free for a delivery
+- `GET   /api/fulfilment/delivery-staff/{id}/orders` - A staff member's current and past deliveries
+
+Errors use the same JSON shape as the Kitchen Service. Through the API Gateway, all endpoints are also
+available at `http://localhost:8080/api/fulfilment/**`.
+
+### 8.2 Environment variables (names only; see `fulfilment-service/.env.example`)
+| Variable | Purpose |
+|---|---|
+| `SERVER_PORT` | HTTP port (default `8085`) |
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | PostgreSQL `fulfilment_db` (defaults `localhost:5434` / `fulfilment_user`; no default password) |
+| `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_CONSUMER_GROUP`, `KAFKA_CONSUMER_ENABLED` | `order.created` consumer (set `KAFKA_CONSUMER_ENABLED=false` to run without Kafka) |
+| `API_DOCS_ENABLED` | Enables Swagger UI (default `false`) |
+| `FULFILMENT_DB_USER`, `FULFILMENT_DB_PASSWORD` | docker compose only: credentials for the `fulfilment-db` container |
+
+### 8.3 Run
+**With Docker** (Kafka + both databases + kitchen + fulfilment): put `KITCHEN_DB_USER`, `KITCHEN_DB_PASSWORD`,
+`FULFILMENT_DB_USER` and `FULFILMENT_DB_PASSWORD` in a `.env` next to `docker-compose.yml`, then:
+```powershell
+docker compose up -d --build kafka kitchen-db kitchen-service fulfilment-db fulfilment-service
+```
+Inside compose, kitchen-service reaches this service at `http://fulfilment-service:8085`.
+
+**Locally**: `docker compose up -d fulfilment-db`, set the variables from `.env.example`, then:
+```powershell
+cd fulfilment-service
+.\mvnw.cmd spring-boot:run
+```
+
+### 8.4 Tests
+```powershell
+cd fulfilment-service
+.\mvnw.cmd test
+```
+Tests use an in-memory H2 database and never connect to Kafka.

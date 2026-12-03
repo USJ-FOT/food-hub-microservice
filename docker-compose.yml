@@ -55,11 +55,53 @@ services:
       DB_URL: jdbc:postgresql://kitchen-db:5432/kitchen_db
       DB_USERNAME: ${KITCHEN_DB_USER:?Set KITCHEN_DB_USER in .env}
       DB_PASSWORD: ${KITCHEN_DB_PASSWORD:?Set KITCHEN_DB_PASSWORD in .env}
-      FULFILMENT_SERVICE_URL: ${FULFILMENT_SERVICE_URL:-http://host.docker.internal:8085}
+      # READY tickets are sent to the fulfilment-service container (compose service name)
+      FULFILMENT_SERVICE_URL: ${FULFILMENT_SERVICE_URL:-http://fulfilment-service:8085}
       API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
     ports:
       - "8086:8086"
     restart: unless-stopped
 
+  # PostgreSQL for the Delivery & Fulfilment Service (fulfilment_db).
+  # Credentials come from a .env file next to this compose file (see fulfilment-service/.env.example).
+  fulfilment-db:
+    image: postgres:17-alpine
+    container_name: foodhub-fulfilment-db
+    environment:
+      POSTGRES_DB: fulfilment_db
+      POSTGRES_USER: ${FULFILMENT_DB_USER:?Set FULFILMENT_DB_USER in .env}
+      POSTGRES_PASSWORD: ${FULFILMENT_DB_PASSWORD:?Set FULFILMENT_DB_PASSWORD in .env}
+    ports:
+      # Bound to localhost only; 5434 avoids clashing with local PostgreSQL (5432) and kitchen-db (5433)
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - fulfilment-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d fulfilment_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  fulfilment-service:
+    build: ./fulfilment-service
+    container_name: foodhub-fulfilment-service
+    depends_on:
+      fulfilment-db:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    environment:
+      SERVER_PORT: 8085
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      DB_URL: jdbc:postgresql://fulfilment-db:5432/fulfilment_db
+      DB_USERNAME: ${FULFILMENT_DB_USER:?Set FULFILMENT_DB_USER in .env}
+      DB_PASSWORD: ${FULFILMENT_DB_PASSWORD:?Set FULFILMENT_DB_PASSWORD in .env}
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
+    ports:
+      - "8085:8085"
+    restart: unless-stopped
+
 volumes:
   kitchen-db-data:
+  fulfilment-db-data:
