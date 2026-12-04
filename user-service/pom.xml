@@ -50,6 +50,12 @@
         <artifactId>spring-boot-starter-security</artifactId>
     </dependency>
 
+    <!-- Spring Boot OAuth2 Resource Server (JWT / JWKS validation) -->
+    <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
+    </dependency>
+
     <!-- Spring Boot Validation -->
     <dependency>
         <groupId>org.springframework.boot</groupId>

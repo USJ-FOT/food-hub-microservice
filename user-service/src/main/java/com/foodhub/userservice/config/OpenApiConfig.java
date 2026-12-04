@@ -14,12 +14,12 @@ public class OpenApiConfig {
 
     @Bean
     public OpenAPI userServiceOpenAPI() {
-        final String securitySchemeName = "basicAuth";
+        final String securitySchemeName = "bearerAuth";
 
         return new OpenAPI()
                 .info(new Info()
                         .title("FoodHub User Service API")
-                        .description("Microservice REST API for FoodHub User Management, Profiles, and Authentication - ITS4243 Assignment")
+                        .description("Microservice REST API for FoodHub User Management, Supabase Authentication, and RBAC Roles")
                         .version("1.0.0")
                         .contact(new Contact()
                                 .name("FoodHub Architecture Team")
@@ -29,6 +29,7 @@ public class OpenApiConfig {
                         .addSecuritySchemes(securitySchemeName, new SecurityScheme()
                                 .name(securitySchemeName)
                                 .type(SecurityScheme.Type.HTTP)
-                                .scheme("basic")));
+                                .scheme("bearer")
+                                .bearerFormat("JWT")));
     }
 }

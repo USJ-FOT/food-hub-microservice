@@ -13,6 +13,10 @@ spring:
               enabled: false
               lower-case-service-id: true
           routes:
+            - id: user-service
+              uri: ${USER_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/auth/**,/api/users/**,/api/roles/**,/api/health
             - id: menu-service
               uri: ${MENU_SERVICE_URL:http://localhost:8082}
               predicates:
@@ -45,6 +49,247 @@ spring:
                   - PATCH
                   - OPTIONS
                 allowedHeaders: "*"
+
+security:
+  jwt:
+    enabled: ${JWT_SECURITY_ENABLED:true}
+    project-url: ${SUPABASE_PROJECT_URL:}
+    jwks-uri: ${SUPABASE_JWKS_URI:}
+    secret: ${SUPABASE_JWT_SECRET:}
+    issuer: ${SUPABASE_JWT_ISSUER:}
+    audience: ${SUPABASE_JWT_AUDIENCE:authenticated}
+    user-service-url: ${USER_SERVICE_URL:http://localhost:8081}
+    role-fallback-enabled: ${JWT_ROLE_FALLBACK_ENABLED:true}
+    role-cache-ttl-seconds: ${JWT_ROLE_CACHE_TTL_SECONDS:60}
+    internal-api-key: ${INTERNAL_API_KEY:}
+  rbac:
+    rules:
+      # Health & Public Authentication
+      - id: public-health
+        methods: [GET]
+        paths:
+          - /actuator/health
+          - /actuator/info
+          - /api/health
+        permitAll: true
+
+      - id: public-auth
+        methods: [POST]
+        paths:
+          - /api/auth/register
+          - /api/auth/login
+          - /api/auth/refresh
+        permitAll: true
+
+      - id: auth-me
+        methods: [GET]
+        paths:
+          - /api/auth/me
+        roles: [CUSTOMER, KITCHEN_STAFF, DELIVERY_STAFF, RESTAURANT_MANAGER, ADMIN]
+
+      # Internal user-service role lookup must never be exposed through the public gateway
+      - id: block-internal-user-endpoints
+        paths:
+          - /api/users/internal/**
+        denyAll: true
+
+      # Roles & Users
+      - id: roles-list
+        methods: [GET]
+        paths:
+          - /api/roles/**
+        roles: [ADMIN, RESTAURANT_MANAGER]
+
+      - id: users-admin-role-and-lifecycle
+        methods: [POST, DELETE]
+        paths:
+          - /api/users/*/roles
+          - /api/users/*/roles/**
+        roles: [ADMIN]
+
+      - id: users-admin-status
+        methods: [PATCH]
+        paths:
+          - /api/users/*/status
+        roles: [ADMIN]
+
+      - id: users-admin-write
+        methods: [POST, DELETE]
+        paths:
+          - /api/users
+          - /api/users/**
+        roles: [ADMIN]
+
+      - id: users-list
+        methods: [GET]
+        paths:
+          - /api/users
+        roles: [ADMIN, RESTAURANT_MANAGER]
+
+      - id: users-profile-access
+        methods: [GET, PUT]
+        paths:
+          - /api/users/**
+        roles: [CUSTOMER, KITCHEN_STAFF, DELIVERY_STAFF, RESTAURANT_MANAGER, ADMIN]
+
+      # Menu & Categories
+      - id: menu-unavailable-staff
+        methods: [GET]
+        paths:
+          - /api/menu/unavailable
+          - /api/menu-items/unavailable
+        roles: [RESTAURANT_MANAGER, KITCHEN_STAFF, ADMIN]
+
+      - id: menu-public-browse
+        methods: [GET]
+        paths:
+          - /api/menu/**
+          - /api/menu-items/**
+          - /api/categories/**
+        permitAll: true
+
+      - id: menu-availability-toggle
+        methods: [PATCH]
+        paths:
+          - /api/menu/*/availability
+          - /api/menu-items/*/availability
+        roles: [RESTAURANT_MANAGER, KITCHEN_STAFF, ADMIN]
+
+      - id: menu-management
+        methods: [POST, PUT, DELETE]
+        paths:
+          - /api/menu/**
+          - /api/menu-items/**
+          - /api/categories/**
+        roles: [RESTAURANT_MANAGER, ADMIN]
+
+      # Orders
+      - id: orders-create-and-cancel
+        methods: [POST]
+        paths:
+          - /api/orders
+        roles: [CUSTOMER, RESTAURANT_MANAGER, ADMIN]
+
+      - id: orders-cancel
+        methods: [PATCH]
+        paths:
+          - /api/orders/*/cancel
+        roles: [CUSTOMER, RESTAURANT_MANAGER, ADMIN]
+
+      - id: orders-status-update
+        methods: [PATCH]
+        paths:
+          - /api/orders/*/status
+        roles: [RESTAURANT_MANAGER, KITCHEN_STAFF, ADMIN]
+
+      - id: orders-payment-status-update
+        methods: [PATCH]
+        paths:
+          - /api/orders/*/payment-status
+        roles: [RESTAURANT_MANAGER, ADMIN]
+
+      - id: orders-staff-queries
+        methods: [GET]
+        paths:
+          - /api/orders
+          - /api/orders/paged
+          - /api/orders/status/**
+          - /api/orders/fulfillment/**
+          - /api/orders/scheduled
+          - /api/orders/search
+          - /api/orders/search/**
+        roles: [RESTAURANT_MANAGER, KITCHEN_STAFF, ADMIN]
+
+      - id: orders-customer-and-detail
+        methods: [GET]
+        paths:
+          - /api/orders/customer
+          - /api/orders/number/**
+          - /api/orders/*
+        roles: [CUSTOMER, RESTAURANT_MANAGER, KITCHEN_STAFF, DELIVERY_STAFF, ADMIN]
+
+      # Payments
+      - id: payments-stripe-webhook
+        methods: [POST]
+        paths:
+          - /api/v1/payments/webhook/stripe
+        permitAll: true
+
+      - id: payments-refund
+        methods: [POST]
+        paths:
+          - /api/v1/payments/*/refund
+        roles: [RESTAURANT_MANAGER, ADMIN]
+
+      - id: payments-customer-actions
+        methods: [POST]
+        paths:
+          - /api/v1/payments
+          - /api/v1/payments/*/cancel
+        roles: [CUSTOMER, RESTAURANT_MANAGER, ADMIN]
+
+      - id: payments-read
+        methods: [GET]
+        paths:
+          - /api/v1/payments/**
+        roles: [CUSTOMER, RESTAURANT_MANAGER, ADMIN]
+
+      # Kitchen
+      - id: kitchen-order-status-lookup
+        methods: [GET]
+        paths:
+          - /api/kitchen/tickets/order/**
+        roles: [CUSTOMER, KITCHEN_STAFF, DELIVERY_STAFF, RESTAURANT_MANAGER, ADMIN]
+
+      - id: kitchen-operations
+        methods: [GET, POST, PATCH]
+        paths:
+          - /api/kitchen/**
+        roles: [KITCHEN_STAFF, RESTAURANT_MANAGER, ADMIN]
+
+      # Fulfilment & Delivery
+      - id: fulfilment-list-orders
+        methods: [GET]
+        paths:
+          - /api/fulfilment/orders
+        roles: [RESTAURANT_MANAGER, KITCHEN_STAFF, DELIVERY_STAFF, ADMIN]
+
+      - id: fulfilment-order-status-lookup
+        methods: [GET]
+        paths:
+          - /api/fulfilment/orders/*
+        roles: [CUSTOMER, DELIVERY_STAFF, RESTAURANT_MANAGER, KITCHEN_STAFF, ADMIN]
+
+      - id: fulfilment-create-order
+        methods: [POST]
+        paths:
+          - /api/fulfilment/orders
+        roles: [KITCHEN_STAFF, RESTAURANT_MANAGER, ADMIN]
+
+      - id: fulfilment-assign-staff
+        methods: [PATCH]
+        paths:
+          - /api/fulfilment/orders/*/assign
+        roles: [RESTAURANT_MANAGER, ADMIN]
+
+      - id: fulfilment-update-status
+        methods: [PATCH]
+        paths:
+          - /api/fulfilment/orders/*/status
+        roles: [DELIVERY_STAFF, RESTAURANT_MANAGER, ADMIN]
+
+      - id: fulfilment-create-delivery-staff
+        methods: [POST]
+        paths:
+          - /api/fulfilment/delivery-staff
+        roles: [RESTAURANT_MANAGER, ADMIN]
+
+      - id: fulfilment-read-delivery-staff
+        methods: [GET]
+        paths:
+          - /api/fulfilment/delivery-staff
+          - /api/fulfilment/delivery-staff/**
+        roles: [DELIVERY_STAFF, RESTAURANT_MANAGER, ADMIN]
 
 management:
   endpoints:
