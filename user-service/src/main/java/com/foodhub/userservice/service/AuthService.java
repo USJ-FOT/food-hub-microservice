@@ -76,7 +76,6 @@ public class AuthService {
 
         User saved = userRepository.save(user);
         userRoleService.assignDefaultRoleIfEmpty(saved);
-        userRoleService.syncSupabaseRoles(saved);
 
         sendWelcomeEmailSafely(saved);
 
@@ -99,8 +98,6 @@ public class AuthService {
         if (user.getStatus() != UserStatus.ACTIVE) {
             throw new ForbiddenOperationException("User account is " + user.getStatus().name().toLowerCase());
         }
-
-        userRoleService.syncSupabaseRoles(user);
 
         return AuthResponse.builder()
                 .accessToken(authResult.accessToken())

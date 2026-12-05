@@ -10,11 +10,9 @@ public class JwtAuthProperties {
     private boolean enabled = true;
     private String projectUrl;
     private String jwksUri;
-    private String secret;
     private String issuer;
     private String audience = "authenticated";
     private String userServiceUrl = "http://localhost:8081";
-    private boolean roleFallbackEnabled = true;
     private long roleCacheTtlSeconds = 60;
     private String internalApiKey;
 
@@ -54,14 +52,6 @@ public class JwtAuthProperties {
         return null;
     }
 
-    public String getSecret() {
-        return secret;
-    }
-
-    public void setSecret(String secret) {
-        this.secret = secret;
-    }
-
     public String getIssuer() {
         return issuer;
     }
@@ -84,14 +74,6 @@ public class JwtAuthProperties {
 
     public void setUserServiceUrl(String userServiceUrl) {
         this.userServiceUrl = userServiceUrl;
-    }
-
-    public boolean isRoleFallbackEnabled() {
-        return roleFallbackEnabled;
-    }
-
-    public void setRoleFallbackEnabled(boolean roleFallbackEnabled) {
-        this.roleFallbackEnabled = roleFallbackEnabled;
     }
 
     public long getRoleCacheTtlSeconds() {

@@ -10,8 +10,6 @@ public interface SupabaseAuthClient {
 
     SupabaseAuthResult refreshSession(String refreshToken);
 
-    void updateUserAppMetadata(String supabaseUserId, Map<String, Object> appMetadata);
-
     record SupabaseAuthResult(
             String supabaseUserId,
             String email,

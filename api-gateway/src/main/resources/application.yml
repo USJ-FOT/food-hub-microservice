@@ -55,11 +55,9 @@ security:
     enabled: ${JWT_SECURITY_ENABLED:true}
     project-url: ${SUPABASE_PROJECT_URL:}
     jwks-uri: ${SUPABASE_JWKS_URI:}
-    secret: ${SUPABASE_JWT_SECRET:}
     issuer: ${SUPABASE_JWT_ISSUER:}
     audience: ${SUPABASE_JWT_AUDIENCE:authenticated}
     user-service-url: ${USER_SERVICE_URL:http://localhost:8081}
-    role-fallback-enabled: ${JWT_ROLE_FALLBACK_ENABLED:true}
     role-cache-ttl-seconds: ${JWT_ROLE_CACHE_TTL_SECONDS:60}
     internal-api-key: ${INTERNAL_API_KEY:}
   rbac:

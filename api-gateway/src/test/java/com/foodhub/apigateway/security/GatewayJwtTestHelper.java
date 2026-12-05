@@ -14,27 +14,28 @@ import com.nimbusds.jwt.SignedJWT;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
-import java.util.List;
 import java.util.Map;
 
 public final class GatewayJwtTestHelper {
 
-    public static final String TEST_SECRET = "test-super-secret-supabase-jwt-signing-key-32bytes!";
-
     private GatewayJwtTestHelper() {
     }
 
-    public static String signHs256(String subject, String email, List<String> appRoles, long ttlSeconds) {
-        return signHs256(TEST_SECRET, subject, email, "authenticated", appRoles, ttlSeconds);
+    public static String signEs256(ECKey ecKey, String subject, String email) {
+        return signEs256(ecKey, subject, email, "authenticated", 3600, Map.of());
     }
 
-    public static String signHs256(
-            String secret,
+    public static String signEs256(ECKey ecKey, String subject, String email, String audience, long ttlSeconds) {
+        return signEs256(ecKey, subject, email, audience, ttlSeconds, Map.of());
+    }
+
+    public static String signEs256(
+            ECKey ecKey,
             String subject,
             String email,
             String audience,
-            List<String> appRoles,
-            long ttlSeconds
+            long ttlSeconds,
+            Map<String, Object> extraClaims
     ) {
         try {
             JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
@@ -42,34 +43,31 @@ public final class GatewayJwtTestHelper {
                     .audience(audience)
                     .issueTime(Date.from(Instant.now()))
                     .expirationTime(Date.from(Instant.now().plusSeconds(ttlSeconds)))
-                    .claim("email", email)
-                    .claim("role", "authenticated");
+                    .claim("email", email);
 
-            if (appRoles != null) {
-                claims.claim("app_metadata", Map.of("roles", appRoles));
+            if (extraClaims != null) {
+                extraClaims.forEach(claims::claim);
             }
 
-            SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims.build());
-            jwt.sign(new MACSigner(secret.getBytes(StandardCharsets.UTF_8)));
+            JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.ES256)
+                    .keyID(ecKey.getKeyID())
+                    .build();
+            SignedJWT jwt = new SignedJWT(header, claims.build());
+            jwt.sign(new ECDSASigner(ecKey));
             return jwt.serialize();
         } catch (JOSEException ex) {
-            throw new IllegalStateException("Failed to sign HS256 test JWT", ex);
+            throw new IllegalStateException("Failed to sign ES256 test JWT", ex);
         }
     }
 
-    public static String signRs256(RSAKey rsaKey, String subject, String email, List<String> appRoles) {
+    public static String signRs256(RSAKey rsaKey, String subject, String email) {
         try {
             JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
                     .subject(subject)
                     .audience("authenticated")
                     .issueTime(Date.from(Instant.now()))
                     .expirationTime(Date.from(Instant.now().plusSeconds(3600)))
-                    .claim("email", email)
-                    .claim("role", "authenticated");
-
-            if (appRoles != null) {
-                claims.claim("app_metadata", Map.of("roles", appRoles));
-            }
+                    .claim("email", email);
 
             JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256)
                     .keyID(rsaKey.getKeyID())
@@ -82,28 +80,20 @@ public final class GatewayJwtTestHelper {
         }
     }
 
-    public static String signEs256(ECKey ecKey, String subject, String email, List<String> appRoles) {
+    public static String signUnsupportedHs256(String subject, String email) {
         try {
-            JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
+            JWTClaimsSet claims = new JWTClaimsSet.Builder()
                     .subject(subject)
                     .audience("authenticated")
                     .issueTime(Date.from(Instant.now()))
-                    .expirationTime(Date.from(Instant.now().plusSeconds(3600)))
+                    .expirationTime(Date.from(Instant.now().plusSeconds(300)))
                     .claim("email", email)
-                    .claim("role", "authenticated");
-
-            if (appRoles != null) {
-                claims.claim("app_metadata", Map.of("roles", appRoles));
-            }
-
-            JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.ES256)
-                    .keyID(ecKey.getKeyID())
                     .build();
-            SignedJWT jwt = new SignedJWT(header, claims.build());
-            jwt.sign(new ECDSASigner(ecKey));
+            SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
+            jwt.sign(new MACSigner("test-super-secret-supabase-jwt-signing-key-32bytes!".getBytes(StandardCharsets.UTF_8)));
             return jwt.serialize();
         } catch (JOSEException ex) {
-            throw new IllegalStateException("Failed to sign ES256 test JWT", ex);
+            throw new IllegalStateException("Failed to sign HS256 test JWT", ex);
         }
     }
 }

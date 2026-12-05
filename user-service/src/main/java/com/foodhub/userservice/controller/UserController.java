@@ -1,5 +1,6 @@
 package com.foodhub.userservice.controller;
 
+import com.foodhub.userservice.config.SupabaseProperties;
 import com.foodhub.userservice.dto.UserCreateRequest;
 import com.foodhub.userservice.dto.UserResponse;
 import com.foodhub.userservice.dto.UserStatusUpdateRequest;
@@ -27,10 +28,16 @@ public class UserController {
 
     private final UserService userService;
     private final UserRoleService userRoleService;
+    private final SupabaseProperties supabaseProperties;
 
-    public UserController(UserService userService, UserRoleService userRoleService) {
+    public UserController(
+            UserService userService,
+            UserRoleService userRoleService,
+            SupabaseProperties supabaseProperties
+    ) {
         this.userService = userService;
         this.userRoleService = userRoleService;
+        this.supabaseProperties = supabaseProperties;
     }
 
     @PostMapping
@@ -97,7 +104,7 @@ public class UserController {
 
     @PostMapping("/{id}/roles")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Assign role to user", description = "Assigns a FoodHub RBAC role to the user and syncs Supabase metadata")
+    @Operation(summary = "Assign role to user", description = "Assigns a FoodHub RBAC role to the user in PostgreSQL")
     public ResponseEntity<UserRolesResponse> assignRole(
             @PathVariable String id,
             @Valid @RequestBody AssignRoleRequest request) {
@@ -107,7 +114,7 @@ public class UserController {
 
     @DeleteMapping("/{id}/roles/{roleName}")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Revoke role from user", description = "Revokes a FoodHub RBAC role from the user and syncs Supabase metadata")
+    @Operation(summary = "Revoke role from user", description = "Revokes a FoodHub RBAC role from the user in PostgreSQL")
     public ResponseEntity<UserRolesResponse> revokeRole(
             @PathVariable String id,
             @PathVariable String roleName) {
@@ -117,7 +124,7 @@ public class UserController {
 
     @GetMapping("/internal/roles")
     @PreAuthorize("hasAnyRole('INTERNAL_GATEWAY', 'ADMIN')")
-    @Operation(summary = "Resolve user roles (Internal Gateway)", description = "Internal endpoint used by API Gateway to resolve roles when absent in JWT claims")
+    @Operation(summary = "Resolve user roles (Internal Gateway)", description = "Internal endpoint used by API Gateway to resolve user roles from PostgreSQL")
     public ResponseEntity<UserRolesResponse> resolveRolesInternal(
             @RequestParam(required = false) String supabaseUserId,
             @RequestParam(required = false) String email) {
@@ -127,5 +134,18 @@ public class UserController {
         return userRoleService.resolveRolesByIdentity(supabaseUserId, email)
                 .map(ResponseEntity::ok)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found for supplied identity"));
+    }
+
+    @GetMapping("/internal/jwt-config")
+    @PreAuthorize("hasAnyRole('INTERNAL_GATEWAY', 'ADMIN')")
+    @Operation(summary = "Get Supabase JWT verification config (Internal Gateway)", description = "Internal endpoint used by API Gateway to discover JWKS URI and issuer when not configured locally")
+    public ResponseEntity<InternalJwtConfigResponse> getInternalJwtConfig() {
+        return ResponseEntity.ok(new InternalJwtConfigResponse(
+                supabaseProperties.resolveJwksUri(),
+                supabaseProperties.resolveIssuer()
+        ));
+    }
+
+    public record InternalJwtConfigResponse(String jwksUri, String issuer) {
     }
 }
