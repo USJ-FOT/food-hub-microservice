@@ -253,6 +253,11 @@ class GatewayRbacSecurityIntegrationTest {
                 .exchange()
                 .expectStatus().isOk();
 
+        client().patch().uri("/api/orders/123/status")
+                .header("Authorization", "Bearer " + kitchenToken)
+                .exchange()
+                .expectStatus().isForbidden();
+
         client().patch().uri("/api/fulfilment/orders/123/assign")
                 .header("Authorization", "Bearer " + kitchenToken)
                 .exchange()
@@ -264,12 +269,22 @@ class GatewayRbacSecurityIntegrationTest {
                 .exchange()
                 .expectStatus().isOk();
 
+        client().patch().uri("/api/orders/123/status")
+                .header("Authorization", "Bearer " + deliveryToken)
+                .exchange()
+                .expectStatus().isForbidden();
+
         client().post().uri("/api/v1/payments/123/refund")
                 .header("Authorization", "Bearer " + deliveryToken)
                 .exchange()
                 .expectStatus().isForbidden();
 
         // Restaurant manager allowed vs denied
+        client().patch().uri("/api/orders/123/status")
+                .header("Authorization", "Bearer " + managerToken)
+                .exchange()
+                .expectStatus().isOk();
+
         client().post().uri("/api/menu-items")
                 .header("Authorization", "Bearer " + managerToken)
                 .exchange()

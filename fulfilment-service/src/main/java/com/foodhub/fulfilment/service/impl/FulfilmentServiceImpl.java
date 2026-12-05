@@ -10,6 +10,7 @@ import com.foodhub.fulfilment.entity.Fulfilment;
 import com.foodhub.fulfilment.entity.OrderDeliveryInfo;
 import com.foodhub.fulfilment.enums.FulfilmentStatus;
 import com.foodhub.fulfilment.enums.FulfilmentType;
+import com.foodhub.fulfilment.event.FulfilmentStatusChangedEvent;
 import com.foodhub.fulfilment.exception.AssignmentNotAllowedException;
 import com.foodhub.fulfilment.exception.DuplicateResourceException;
 import com.foodhub.fulfilment.exception.InvalidFulfilmentException;
@@ -23,6 +24,7 @@ import com.foodhub.fulfilment.repository.OrderDeliveryInfoRepository;
 import com.foodhub.fulfilment.service.FulfilmentService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -46,15 +48,18 @@ public class FulfilmentServiceImpl implements FulfilmentService {
     private final DeliveryStaffRepository staffRepository;
     private final OrderDeliveryInfoRepository deliveryInfoRepository;
     private final FulfilmentMapper mapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     public FulfilmentServiceImpl(FulfilmentRepository fulfilmentRepository,
                                  DeliveryStaffRepository staffRepository,
                                  OrderDeliveryInfoRepository deliveryInfoRepository,
-                                 FulfilmentMapper mapper) {
+                                 FulfilmentMapper mapper,
+                                 ApplicationEventPublisher eventPublisher) {
         this.fulfilmentRepository = fulfilmentRepository;
         this.staffRepository = staffRepository;
         this.deliveryInfoRepository = deliveryInfoRepository;
         this.mapper = mapper;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -194,6 +199,14 @@ public class FulfilmentServiceImpl implements FulfilmentService {
         Fulfilment saved = fulfilmentRepository.saveAndFlush(fulfilment);
         log.info("Fulfilment {} (order {}) status changed {} -> {}",
                 saved.getId(), saved.getOrderId(), current, requested);
+        eventPublisher.publishEvent(new FulfilmentStatusChangedEvent(
+                saved.getId(),
+                saved.getOrderId(),
+                saved.getType(),
+                current,
+                requested,
+                saved.getUpdatedAt()
+        ));
         return mapper.toResponse(saved);
     }
 

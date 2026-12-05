@@ -7,7 +7,8 @@ package com.foodhub.kitchen.enums;
 public enum TicketStatus {
     RECEIVED,
     PREPARING,
-    READY;
+    READY,
+    CANCELLED;
 
     /**
      * Returns true only when {@code target} is the single next step after this status.
@@ -19,7 +20,7 @@ public enum TicketStatus {
         return switch (this) {
             case RECEIVED -> target == PREPARING;
             case PREPARING -> target == READY;
-            case READY -> false;
+            case READY, CANCELLED -> false;
         };
     }
 }

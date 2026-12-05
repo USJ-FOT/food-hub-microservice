@@ -10,6 +10,7 @@ import com.foodhub.fulfilment.entity.Fulfilment;
 import com.foodhub.fulfilment.entity.OrderDeliveryInfo;
 import com.foodhub.fulfilment.enums.FulfilmentStatus;
 import com.foodhub.fulfilment.enums.FulfilmentType;
+import com.foodhub.fulfilment.producer.FulfilmentEventProducer;
 import com.foodhub.fulfilment.repository.DeliveryStaffRepository;
 import com.foodhub.fulfilment.repository.FulfilmentRepository;
 import com.foodhub.fulfilment.repository.OrderDeliveryInfoRepository;
@@ -23,11 +24,14 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.verify;
 
 /**
  * Stage 1: the application starts, Hibernate creates the tables, and the
@@ -54,6 +58,9 @@ class FulfilmentServiceApplicationTests {
 
     @Autowired
     private DeliveryStaffService staffService;
+
+    @MockitoBean
+    private FulfilmentEventProducer fulfilmentEventProducer;
 
     @AfterEach
     void cleanUp() {
@@ -164,6 +171,10 @@ class FulfilmentServiceApplicationTests {
         assertThat(staffRepository.findById(staffId).orElseThrow().isAvailable()).as("courier freed").isTrue();
         assertThat(staffService.listStaffOrders(staffId, 0, 10).getContent())
                 .extracting(FulfilmentResponse::getOrderId).containsExactly(orderId);
+        verify(fulfilmentEventProducer).publishFulfilmentStatusChanged(argThat(evt ->
+                orderId.equals(evt.getOrderId()) && "OUT_FOR_DELIVERY".equals(evt.getStatus())));
+        verify(fulfilmentEventProducer).publishFulfilmentStatusChanged(argThat(evt ->
+                orderId.equals(evt.getOrderId()) && "DELIVERED".equals(evt.getStatus())));
     }
 
     @Test
@@ -178,6 +189,8 @@ class FulfilmentServiceApplicationTests {
         assertThat(fulfilmentService.getByOrderId(orderId).getStatus()).isEqualTo(FulfilmentStatus.COLLECTED);
         assertThat(fulfilmentService.listFulfilments(FulfilmentStatus.COLLECTED, FulfilmentType.COLLECTION, 0, 10)
                 .getTotalElements()).isEqualTo(1);
+        verify(fulfilmentEventProducer).publishFulfilmentStatusChanged(argThat(evt ->
+                orderId.equals(evt.getOrderId()) && "COLLECTED".equals(evt.getStatus())));
     }
 
     @Test

@@ -223,4 +223,74 @@ class OrderStatusServiceTest {
         assertThrows(InvalidOrderException.class, () ->
                 orderStatusService.updateStatus(deliveryOrderId, new OrderStatusUpdateRequest(OrderStatus.CONFIRMED)));
     }
+
+    @Test
+    @DisplayName("Event sync advances status forward monotonically without publishing order.confirmed")
+    void testSyncOrderStatusFromEvent_advancesForward() {
+        deliveryOrder.setOrderStatus(OrderStatus.CONFIRMED);
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+        when(orderRepository.save(deliveryOrder)).thenReturn(deliveryOrder);
+
+        OrderResponse res = orderStatusService.syncOrderStatusFromEvent(
+                deliveryOrderId, OrderStatus.PREPARING, "kitchen-service");
+
+        assertEquals(OrderStatus.PREPARING, res.getOrderStatus());
+        verify(orderRepository).save(deliveryOrder);
+        verify(orderEventProducer, never()).sendOrderConfirmedEvent(any());
+    }
+
+    @Test
+    @DisplayName("Event sync handles cross-topic out-of-order events idempotently")
+    void testSyncOrderStatusFromEvent_handlesCrossTopicOutOfOrderRace() {
+        deliveryOrder.setOrderStatus(OrderStatus.PREPARING);
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+        when(orderRepository.save(deliveryOrder)).thenReturn(deliveryOrder);
+
+        // Fulfilment OUT_FOR_DELIVERY arrives before Kitchen READY
+        OrderResponse res1 = orderStatusService.syncOrderStatusFromEvent(
+                deliveryOrderId, OrderStatus.OUT_FOR_DELIVERY, "fulfilment-service");
+        assertEquals(OrderStatus.OUT_FOR_DELIVERY, res1.getOrderStatus());
+        verify(orderRepository, times(1)).save(deliveryOrder);
+
+        // Late Kitchen READY must be ignored without reverting OUT_FOR_DELIVERY
+        OrderResponse res2 = orderStatusService.syncOrderStatusFromEvent(
+                deliveryOrderId, OrderStatus.READY, "kitchen-service");
+        assertEquals(OrderStatus.OUT_FOR_DELIVERY, res2.getOrderStatus());
+        verify(orderRepository, times(1)).save(deliveryOrder);
+    }
+
+    @Test
+    @DisplayName("Event sync never overwrites terminal states such as CANCELLED")
+    void testSyncOrderStatusFromEvent_preservesTerminalState() {
+        deliveryOrder.setOrderStatus(OrderStatus.CANCELLED);
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.of(deliveryOrder));
+
+        OrderResponse res = orderStatusService.syncOrderStatusFromEvent(
+                deliveryOrderId, OrderStatus.PREPARING, "kitchen-service");
+
+        assertEquals(OrderStatus.CANCELLED, res.getOrderStatus());
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Event sync rejects incompatible fulfilment type transitions")
+    void testSyncOrderStatusFromEvent_rejectsIncompatibleFulfillmentType() {
+        collectionOrder.setOrderStatus(OrderStatus.READY);
+        when(orderRepository.findById(collectionOrderId)).thenReturn(Optional.of(collectionOrder));
+
+        assertThrows(InvalidOrderException.class, () ->
+                orderStatusService.syncOrderStatusFromEvent(
+                        collectionOrderId, OrderStatus.OUT_FOR_DELIVERY, "fulfilment-service"));
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Event sync throws ResourceNotFoundException when order is missing")
+    void testSyncOrderStatusFromEvent_missingOrder() {
+        when(orderRepository.findById(deliveryOrderId)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () ->
+                orderStatusService.syncOrderStatusFromEvent(
+                        deliveryOrderId, OrderStatus.READY, "kitchen-service"));
+    }
 }
