@@ -180,7 +180,7 @@ security:
         methods: [PATCH]
         paths:
           - /api/orders/*/status
-        roles: [RESTAURANT_MANAGER, KITCHEN_STAFF, ADMIN]
+        roles: [RESTAURANT_MANAGER, ADMIN]
 
       - id: orders-payment-status-update
         methods: [PATCH]

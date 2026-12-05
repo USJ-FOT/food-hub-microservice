@@ -7,8 +7,10 @@ import com.foodhub.kitchen.dto.KitchenTicketRequest;
 import com.foodhub.kitchen.dto.KitchenTicketResponse;
 import com.foodhub.kitchen.dto.TicketStatusUpdateRequest;
 import com.foodhub.kitchen.enums.TicketStatus;
+import com.foodhub.kitchen.event.KitchenTicketStatusEvent;
 import com.foodhub.kitchen.exception.DuplicateResourceException;
 import com.foodhub.kitchen.exception.InvalidStatusTransitionException;
+import com.foodhub.kitchen.producer.KitchenEventProducer;
 import com.foodhub.kitchen.repository.KitchenTicketRepository;
 import com.foodhub.kitchen.service.KitchenTicketService;
 import org.junit.jupiter.api.AfterEach;
@@ -33,7 +35,7 @@ import static org.mockito.Mockito.verify;
 
 /**
  * Full-context tests against in-memory H2: JPA mappings, constraints,
- * transactions and the after-commit Fulfilment notification.
+ * transactions and the after-commit Fulfilment and Kafka notifications.
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -47,6 +49,9 @@ class KitchenServiceApplicationTests {
 
     @MockitoBean
     private FulfilmentClient fulfilmentClient;
+
+    @MockitoBean
+    private KitchenEventProducer kitchenEventProducer;
 
     @AfterEach
     void cleanUp() {
@@ -68,7 +73,7 @@ class KitchenServiceApplicationTests {
     }
 
     @Test
-    @DisplayName("Full lifecycle RECEIVED -> PREPARING -> READY notifies Fulfilment once, after commit")
+    @DisplayName("Full lifecycle RECEIVED -> PREPARING -> READY notifies Fulfilment and Order Service after commit")
     void fullLifecycle() {
         UUID orderId = UUID.randomUUID();
         KitchenTicketResponse created = ticketService.createTicket(request(orderId, null));
@@ -77,6 +82,9 @@ class KitchenServiceApplicationTests {
 
         ticketService.updateStatus(created.getId(), new TicketStatusUpdateRequest(TicketStatus.PREPARING));
         verify(fulfilmentClient, never()).notifyOrderReady(any());
+        verify(kitchenEventProducer, times(1)).publishTicketStatusChanged(
+                argThat((KitchenTicketStatusEvent e) -> e.getOrderId().equals(orderId)
+                        && "PREPARING".equals(e.getStatus())));
 
         KitchenTicketResponse ready =
                 ticketService.updateStatus(created.getId(), new TicketStatusUpdateRequest(TicketStatus.READY));
@@ -84,6 +92,9 @@ class KitchenServiceApplicationTests {
         verify(fulfilmentClient, times(1)).notifyOrderReady(
                 argThat((FulfilmentOrderRequest r) -> r.getOrderId().equals(orderId)
                         && r.getKitchenTicketId().equals(created.getId())));
+        verify(kitchenEventProducer, times(1)).publishTicketStatusChanged(
+                argThat((KitchenTicketStatusEvent e) -> e.getOrderId().equals(orderId)
+                        && "READY".equals(e.getStatus())));
 
         assertThat(ticketService.getTicketByOrderId(orderId).getStatus()).isEqualTo(TicketStatus.READY);
     }

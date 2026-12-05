@@ -8,6 +8,7 @@ import com.foodhub.kitchen.entity.KitchenTicket;
 import com.foodhub.kitchen.entity.KitchenTicketItem;
 import com.foodhub.kitchen.enums.TicketStatus;
 import com.foodhub.kitchen.event.TicketReadyEvent;
+import com.foodhub.kitchen.event.TicketStatusChangedEvent;
 import com.foodhub.kitchen.exception.DuplicateResourceException;
 import com.foodhub.kitchen.exception.InvalidStatusTransitionException;
 import com.foodhub.kitchen.exception.ResourceNotFoundException;
@@ -146,7 +147,7 @@ class KitchenTicketServiceImplTest {
     }
 
     @Test
-    @DisplayName("Moving to READY publishes TicketReadyEvent")
+    @DisplayName("Moving to READY publishes TicketStatusChangedEvent and TicketReadyEvent")
     void updateStatus_readyPublishesEvent() {
         when(ticketRepository.findWithItemsById(TICKET_ID))
                 .thenReturn(Optional.of(ticketWithStatus(TicketStatus.PREPARING)));
@@ -154,14 +155,20 @@ class KitchenTicketServiceImplTest {
 
         service.updateStatus(TICKET_ID, new TicketStatusUpdateRequest(TicketStatus.READY));
 
-        ArgumentCaptor<TicketReadyEvent> captor = ArgumentCaptor.forClass(TicketReadyEvent.class);
-        verify(eventPublisher).publishEvent(captor.capture());
-        assertThat(captor.getValue().ticketId()).isEqualTo(TICKET_ID);
-        assertThat(captor.getValue().orderId()).isEqualTo(ORDER_ID);
+        ArgumentCaptor<TicketReadyEvent> readyCaptor = ArgumentCaptor.forClass(TicketReadyEvent.class);
+        verify(eventPublisher).publishEvent(readyCaptor.capture());
+        assertThat(readyCaptor.getValue().ticketId()).isEqualTo(TICKET_ID);
+        assertThat(readyCaptor.getValue().orderId()).isEqualTo(ORDER_ID);
+
+        ArgumentCaptor<TicketStatusChangedEvent> statusCaptor = ArgumentCaptor.forClass(TicketStatusChangedEvent.class);
+        verify(eventPublisher).publishEvent(statusCaptor.capture());
+        assertThat(statusCaptor.getValue().previousStatus()).isEqualTo(TicketStatus.PREPARING);
+        assertThat(statusCaptor.getValue().status()).isEqualTo(TicketStatus.READY);
+        assertThat(statusCaptor.getValue().orderId()).isEqualTo(ORDER_ID);
     }
 
     @Test
-    @DisplayName("Moving to PREPARING does not notify fulfilment")
+    @DisplayName("Moving to PREPARING publishes TicketStatusChangedEvent but not TicketReadyEvent")
     void updateStatus_preparingDoesNotPublish() {
         when(ticketRepository.findWithItemsById(TICKET_ID))
                 .thenReturn(Optional.of(ticketWithStatus(TicketStatus.RECEIVED)));
@@ -169,7 +176,32 @@ class KitchenTicketServiceImplTest {
 
         service.updateStatus(TICKET_ID, new TicketStatusUpdateRequest(TicketStatus.PREPARING));
 
-        verifyNoInteractions(eventPublisher);
+        ArgumentCaptor<TicketStatusChangedEvent> statusCaptor = ArgumentCaptor.forClass(TicketStatusChangedEvent.class);
+        verify(eventPublisher).publishEvent(statusCaptor.capture());
+        assertThat(statusCaptor.getValue().previousStatus()).isEqualTo(TicketStatus.RECEIVED);
+        assertThat(statusCaptor.getValue().status()).isEqualTo(TicketStatus.PREPARING);
+        verify(eventPublisher, never()).publishEvent(any(TicketReadyEvent.class));
+    }
+
+    @Test
+    @DisplayName("cancelTicketByOrderId cancels RECEIVED ticket and ignores PREPARING/READY tickets")
+    void cancelTicketByOrderId_behavior() {
+        KitchenTicket received = ticketWithStatus(TicketStatus.RECEIVED);
+        when(ticketRepository.findWithItemsByOrderId(ORDER_ID)).thenReturn(Optional.of(received));
+
+        service.cancelTicketByOrderId(ORDER_ID);
+
+        assertThat(received.getStatus()).isEqualTo(TicketStatus.CANCELLED);
+        verify(ticketRepository).saveAndFlush(received);
+
+        reset(ticketRepository);
+        KitchenTicket preparing = ticketWithStatus(TicketStatus.PREPARING);
+        when(ticketRepository.findWithItemsByOrderId(ORDER_ID)).thenReturn(Optional.of(preparing));
+
+        service.cancelTicketByOrderId(ORDER_ID);
+
+        assertThat(preparing.getStatus()).isEqualTo(TicketStatus.PREPARING);
+        verify(ticketRepository, never()).saveAndFlush(any());
     }
 
     @Test

@@ -30,6 +30,12 @@ public class KafkaConsumerConfig {
     @Value("${foodhub.kafka.payment-consumer-group:foodhub-order-payment-group}")
     private String paymentGroupId;
 
+    @Value("${foodhub.kafka.kitchen-consumer-group:foodhub-order-kitchen-group}")
+    private String kitchenGroupId;
+
+    @Value("${foodhub.kafka.fulfilment-consumer-group:foodhub-order-fulfilment-group}")
+    private String fulfilmentGroupId;
+
     @Bean
     public ConsumerFactory<String, Object> consumerFactory() {
         Map<String, Object> props = baseConsumerProps(defaultGroupId);
@@ -58,6 +64,38 @@ public class KafkaConsumerConfig {
         ConcurrentKafkaListenerContainerFactory<String, Object> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(paymentConsumerFactory());
+        factory.setCommonErrorHandler(new DefaultErrorHandler(new FixedBackOff(2000L, 3L)));
+        return factory;
+    }
+
+    @Bean
+    public ConsumerFactory<String, Object> kitchenStatusConsumerFactory() {
+        Map<String, Object> props = baseConsumerProps(kitchenGroupId);
+        props.put(JacksonJsonDeserializer.VALUE_DEFAULT_TYPE, "com.foodhub.order.event.KitchenTicketStatusEventPayload");
+        return new DefaultKafkaConsumerFactory<>(props);
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, Object> kitchenStatusKafkaListenerContainerFactory() {
+        ConcurrentKafkaListenerContainerFactory<String, Object> factory =
+                new ConcurrentKafkaListenerContainerFactory<>();
+        factory.setConsumerFactory(kitchenStatusConsumerFactory());
+        factory.setCommonErrorHandler(new DefaultErrorHandler(new FixedBackOff(2000L, 3L)));
+        return factory;
+    }
+
+    @Bean
+    public ConsumerFactory<String, Object> fulfilmentStatusConsumerFactory() {
+        Map<String, Object> props = baseConsumerProps(fulfilmentGroupId);
+        props.put(JacksonJsonDeserializer.VALUE_DEFAULT_TYPE, "com.foodhub.order.event.FulfilmentStatusEventPayload");
+        return new DefaultKafkaConsumerFactory<>(props);
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, Object> fulfilmentStatusKafkaListenerContainerFactory() {
+        ConcurrentKafkaListenerContainerFactory<String, Object> factory =
+                new ConcurrentKafkaListenerContainerFactory<>();
+        factory.setConsumerFactory(fulfilmentStatusConsumerFactory());
         factory.setCommonErrorHandler(new DefaultErrorHandler(new FixedBackOff(2000L, 3L)));
         return factory;
     }

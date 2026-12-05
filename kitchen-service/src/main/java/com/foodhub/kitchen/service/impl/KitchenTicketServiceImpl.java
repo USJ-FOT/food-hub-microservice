@@ -7,6 +7,7 @@ import com.foodhub.kitchen.dto.TicketStatusUpdateRequest;
 import com.foodhub.kitchen.entity.KitchenTicket;
 import com.foodhub.kitchen.enums.TicketStatus;
 import com.foodhub.kitchen.event.TicketReadyEvent;
+import com.foodhub.kitchen.event.TicketStatusChangedEvent;
 import com.foodhub.kitchen.exception.DuplicateResourceException;
 import com.foodhub.kitchen.exception.InvalidStatusTransitionException;
 import com.foodhub.kitchen.exception.ResourceNotFoundException;
@@ -119,11 +120,37 @@ public class KitchenTicketServiceImpl implements KitchenTicketService {
         KitchenTicket saved = ticketRepository.saveAndFlush(ticket);
         log.info("Kitchen ticket {} status changed {} -> {}", saved.getId(), current, requested);
 
+        // Propagate every kitchen status transition (PREPARING, READY) to Order Service after commit.
+        eventPublisher.publishEvent(new TicketStatusChangedEvent(
+                saved.getId(), saved.getOrderId(), current, requested, saved.getUpdatedAt()));
+
         if (requested == TicketStatus.READY) {
             // Handled after commit by TicketReadyListener (notifies Fulfilment).
             eventPublisher.publishEvent(new TicketReadyEvent(saved.getId(), saved.getOrderId(), saved.getUpdatedAt()));
         }
         return ticketMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public void cancelTicketByOrderId(UUID orderId) {
+        if (orderId == null) {
+            return;
+        }
+        ticketRepository.findWithItemsByOrderId(orderId).ifPresentOrElse(ticket -> {
+            if (ticket.getStatus() == TicketStatus.CANCELLED) {
+                log.debug("Kitchen ticket {} for order {} is already CANCELLED", ticket.getId(), orderId);
+                return;
+            }
+            if (ticket.getStatus() != TicketStatus.RECEIVED) {
+                log.warn("Ignoring order.cancelled for order {} because kitchen ticket {} is already {}",
+                        orderId, ticket.getId(), ticket.getStatus());
+                return;
+            }
+            ticket.setStatus(TicketStatus.CANCELLED);
+            ticketRepository.saveAndFlush(ticket);
+            log.info("Kitchen ticket {} cancelled due to order {} cancellation", ticket.getId(), orderId);
+        }, () -> log.debug("No kitchen ticket found for cancelled order {}", orderId));
     }
 
     private KitchenTicket findTicket(UUID ticketId) {

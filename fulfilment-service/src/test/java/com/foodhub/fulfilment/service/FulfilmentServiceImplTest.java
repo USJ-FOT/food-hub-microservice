@@ -9,6 +9,7 @@ import com.foodhub.fulfilment.entity.Fulfilment;
 import com.foodhub.fulfilment.entity.OrderDeliveryInfo;
 import com.foodhub.fulfilment.enums.FulfilmentStatus;
 import com.foodhub.fulfilment.enums.FulfilmentType;
+import com.foodhub.fulfilment.event.FulfilmentStatusChangedEvent;
 import com.foodhub.fulfilment.exception.*;
 import com.foodhub.fulfilment.mapper.FulfilmentMapper;
 import com.foodhub.fulfilment.repository.DeliveryStaffRepository;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.Optional;
@@ -41,6 +43,8 @@ class FulfilmentServiceImplTest {
     private DeliveryStaffRepository staffRepository;
     @Mock
     private OrderDeliveryInfoRepository deliveryInfoRepository;
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     private FulfilmentServiceImpl service;
 
@@ -51,7 +55,7 @@ class FulfilmentServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new FulfilmentServiceImpl(fulfilmentRepository, staffRepository, deliveryInfoRepository,
-                new FulfilmentMapper());
+                new FulfilmentMapper(), eventPublisher);
     }
 
     private Fulfilment fulfilment(FulfilmentType type, FulfilmentStatus status) {
@@ -227,6 +231,13 @@ class FulfilmentServiceImplTest {
 
             assertThat(service.updateStatus(fulfilmentId, new FulfilmentStatusUpdateRequest(FulfilmentStatus.COLLECTED))
                     .getStatus()).isEqualTo(FulfilmentStatus.COLLECTED);
+
+            ArgumentCaptor<FulfilmentStatusChangedEvent> captor =
+                    ArgumentCaptor.forClass(FulfilmentStatusChangedEvent.class);
+            verify(eventPublisher).publishEvent(captor.capture());
+            assertThat(captor.getValue().orderId()).isEqualTo(orderId);
+            assertThat(captor.getValue().previousStatus()).isEqualTo(FulfilmentStatus.AWAITING_COLLECTION);
+            assertThat(captor.getValue().status()).isEqualTo(FulfilmentStatus.COLLECTED);
         }
 
         @Test
@@ -241,6 +252,12 @@ class FulfilmentServiceImplTest {
 
             assertThat(f.getStatus()).isEqualTo(FulfilmentStatus.OUT_FOR_DELIVERY);
             assertThat(s.isAvailable()).isFalse();
+
+            ArgumentCaptor<FulfilmentStatusChangedEvent> captor =
+                    ArgumentCaptor.forClass(FulfilmentStatusChangedEvent.class);
+            verify(eventPublisher).publishEvent(captor.capture());
+            assertThat(captor.getValue().orderId()).isEqualTo(orderId);
+            assertThat(captor.getValue().status()).isEqualTo(FulfilmentStatus.OUT_FOR_DELIVERY);
         }
 
         @Test
@@ -258,6 +275,11 @@ class FulfilmentServiceImplTest {
             assertThat(r.getAssignedStaffId()).as("final record keeps who delivered it").isEqualTo(staffId);
             assertThat(s.isAvailable()).isTrue();
             verify(staffRepository).saveAndFlush(s);
+
+            ArgumentCaptor<FulfilmentStatusChangedEvent> captor =
+                    ArgumentCaptor.forClass(FulfilmentStatusChangedEvent.class);
+            verify(eventPublisher).publishEvent(captor.capture());
+            assertThat(captor.getValue().status()).isEqualTo(FulfilmentStatus.DELIVERED);
         }
 
         @Test
@@ -269,6 +291,7 @@ class FulfilmentServiceImplTest {
                     new FulfilmentStatusUpdateRequest(FulfilmentStatus.DELIVERED)))
                     .isInstanceOf(InvalidStatusTransitionException.class);
             verify(fulfilmentRepository, never()).saveAndFlush(any());
+            verifyNoInteractions(eventPublisher);
         }
 
         @Test

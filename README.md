@@ -89,8 +89,10 @@ Kafka Broker: `localhost:9092` (Docker container: `foodhub-kafka`).
 | `menu.item.availability-changed` | 3 | `menu-service` | `order-service` (`foodhub-order-menu-group`) | Toggles item availability (true/false) |
 | `menu.item.deleted` | 3 | `menu-service` | `order-service` (`foodhub-order-menu-group`) | Marks item unavailable in projection |
 | `order.created` | 3 | `order-service` | `fulfilment-service` (`foodhub-fulfilment-group`) | Emits full order details when submitted; fulfilment keeps only the fulfilment type and delivery address |
-| `order.cancelled` | 3 | `order-service` | *(Future services)* | Emits order cancellation notifications |
+| `order.cancelled` | 3 | `order-service` | `payment-service`, `kitchen-service` (`foodhub-kitchen-group`) | Emits order cancellation notifications to cancel pending payments and queued kitchen tickets |
 | `order.confirmed` | 3 | `order-service` | `kitchen-service` (`foodhub-kitchen-group`) | Emitted when an order becomes CONFIRMED: items, special instructions, scheduled time (no customer personal data). Creates the kitchen ticket |
+| `kitchen.ticket.status-changed` | 3 | `kitchen-service` | `order-service` (`foodhub-order-kitchen-group`), `fulfilment-service` (`foodhub-fulfilment-group`) | Propagates kitchen ticket transitions (`PREPARING`, `READY`) to `order-service` and provides reliable fallback creation of fulfilment records on `READY` |
+| `fulfilment.status-changed` | 3 | `fulfilment-service` | `order-service` (`foodhub-order-fulfilment-group`) | Propagates `OUT_FOR_DELIVERY`, `DELIVERED`, and `COLLECTED` transitions to `order-service` |
 
 ---
 

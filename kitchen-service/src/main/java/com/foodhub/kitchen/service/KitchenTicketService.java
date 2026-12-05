@@ -25,4 +25,7 @@ public interface KitchenTicketService {
     PagedResponse<KitchenTicketResponse> listScheduledTickets(TicketStatus status, int page, int size);
 
     KitchenTicketResponse updateStatus(UUID ticketId, TicketStatusUpdateRequest request);
+
+    /** Cancels a RECEIVED ticket when order-service cancels the underlying order. */
+    void cancelTicketByOrderId(UUID orderId);
 }

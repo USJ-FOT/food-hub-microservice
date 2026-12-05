@@ -93,6 +93,59 @@ public class OrderStatusServiceImpl implements OrderStatusService {
         return response;
     }
 
+    @Override
+    @Transactional
+    public OrderResponse syncOrderStatusFromEvent(UUID orderId, OrderStatus targetStatus, String source) {
+        if (orderId == null || targetStatus == null) {
+            throw new InvalidOrderException("Order ID and target status are required");
+        }
+
+        int targetRank = workflowRank(targetStatus);
+        if (targetRank < 2) {
+            throw new InvalidOrderException("Event status sync does not support target status: " + targetStatus);
+        }
+
+        CustomerOrder order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found with ID: " + orderId));
+
+        OrderStatus currentStatus = order.getOrderStatus();
+        if (isTerminalState(currentStatus)) {
+            log.info("Skipping {} sync to {} for order {} because current status {} is terminal",
+                    source, targetStatus, orderId, currentStatus);
+            return orderMapper.toOrderResponse(order);
+        }
+
+        validateFulfillmentCompatibility(order.getFulfillmentType(), targetStatus);
+
+        int currentRank = workflowRank(currentStatus);
+        if (currentRank >= targetRank) {
+            log.info("Skipping {} sync to {} for order {} because current status {} (rank {}) is already at or ahead of target (rank {})",
+                    source, targetStatus, orderId, currentStatus, currentRank, targetRank);
+            return orderMapper.toOrderResponse(order);
+        }
+
+        order.setOrderStatus(targetStatus);
+        CustomerOrder updatedOrder = orderRepository.save(order);
+        log.info("Synchronized order {} ({}) status {} -> {} from {}",
+                updatedOrder.getId(), updatedOrder.getOrderNumber(), currentStatus, targetStatus, source);
+
+        try {
+            OrderStatusUpdatedEvent event = new OrderStatusUpdatedEvent(
+                    updatedOrder.getId(),
+                    updatedOrder.getOrderNumber(),
+                    currentStatus != null ? currentStatus.name() : null,
+                    updatedOrder.getOrderStatus() != null ? updatedOrder.getOrderStatus().name() : null,
+                    updatedOrder.getUpdatedAt() != null ? updatedOrder.getUpdatedAt() : LocalDateTime.now()
+            );
+            orderEventProducer.sendOrderStatusUpdatedEvent(event);
+        } catch (Exception e) {
+            log.error("Failed to publish OrderStatusUpdatedEvent for order {}: {}",
+                    updatedOrder.getOrderNumber(), e.getMessage(), e);
+        }
+
+        return orderMapper.toOrderResponse(updatedOrder);
+    }
+
     /** Tells kitchen-service (via Kafka) that a confirmed order is ready to be prepared. */
     private void publishOrderConfirmedEvent(CustomerOrder order) {
         try {
@@ -214,5 +267,34 @@ public class OrderStatusServiceImpl implements OrderStatusService {
                status == OrderStatus.DELIVERED ||
                status == OrderStatus.COLLECTED ||
                status == OrderStatus.CANCELLED;
+    }
+
+    private void validateFulfillmentCompatibility(FulfillmentType fulfillmentType, OrderStatus targetStatus) {
+        if ((targetStatus == OrderStatus.OUT_FOR_DELIVERY || targetStatus == OrderStatus.DELIVERED)
+                && fulfillmentType != FulfillmentType.DELIVERY) {
+            throw new InvalidOrderException(
+                    "Invalid status sync: " + targetStatus + " is only valid for DELIVERY orders (was " + fulfillmentType + ")"
+            );
+        }
+        if (targetStatus == OrderStatus.COLLECTED && fulfillmentType != FulfillmentType.COLLECTION) {
+            throw new InvalidOrderException(
+                    "Invalid status sync: COLLECTED is only valid for COLLECTION orders (was " + fulfillmentType + ")"
+            );
+        }
+    }
+
+    private int workflowRank(OrderStatus status) {
+        if (status == null) {
+            return -1;
+        }
+        return switch (status) {
+            case PENDING -> 0;
+            case CONFIRMED -> 1;
+            case PREPARING -> 2;
+            case READY -> 3;
+            case OUT_FOR_DELIVERY -> 4;
+            case DELIVERED, COLLECTED -> 5;
+            case REJECTED, CANCELLED -> -1;
+        };
     }
 }
