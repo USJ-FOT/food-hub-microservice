@@ -7,18 +7,28 @@ import com.foodhub.userservice.repository.UserRepository;
 import com.foodhub.userservice.security.InternalApiKeyFilter;
 import com.foodhub.userservice.service.EmailService;
 import com.foodhub.userservice.service.UserRoleService;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasItem;
@@ -35,6 +45,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @ActiveProfiles("test")
 class RoleAuthorizationIntegrationTest {
+
+    private static HttpServer jwksServer;
+    private static int jwksPort;
 
     @Autowired
     private WebApplicationContext context;
@@ -56,6 +69,33 @@ class RoleAuthorizationIntegrationTest {
     private User customerUser;
     private String adminJwt;
     private String customerJwt;
+
+    @BeforeAll
+    static void startJwksServer() throws IOException {
+        jwksServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        jwksPort = jwksServer.getAddress().getPort();
+        byte[] body = JwtTestHelper.jwkSetJson().getBytes(StandardCharsets.UTF_8);
+        jwksServer.createContext("/auth/v1/.well-known/jwks.json", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        jwksServer.start();
+    }
+
+    @AfterAll
+    static void stopJwksServer() {
+        if (jwksServer != null) {
+            jwksServer.stop(0);
+        }
+    }
+
+    @DynamicPropertySource
+    static void registerDynamicProperties(DynamicPropertyRegistry registry) {
+        registry.add("supabase.jwks-uri", () -> "http://127.0.0.1:" + jwksPort + "/auth/v1/.well-known/jwks.json");
+    }
 
     @BeforeEach
     void setup() {
@@ -83,10 +123,8 @@ class RoleAuthorizationIntegrationTest {
         customerUser = userRepository.save(customerUser);
         userRoleService.assignRole(customerUser.getId().toString(), RoleName.CUSTOMER);
 
-        adminJwt = JwtTestHelper.createSupabaseToken(
-                adminUser.getSupabaseUserId(), adminUser.getEmail(), List.of("ADMIN"));
-        customerJwt = JwtTestHelper.createSupabaseToken(
-                customerUser.getSupabaseUserId(), customerUser.getEmail(), List.of("CUSTOMER"));
+        adminJwt = JwtTestHelper.createToken(adminUser.getSupabaseUserId(), adminUser.getEmail());
+        customerJwt = JwtTestHelper.createToken(customerUser.getSupabaseUserId(), customerUser.getEmail());
     }
 
     @Test
@@ -149,6 +187,32 @@ class RoleAuthorizationIntegrationTest {
     }
 
     @Test
+    void jwtAppMetadataRolesAreIgnoredAndHs256TokensAreRejected() throws Exception {
+        String escalatedCustomerJwt = JwtTestHelper.createTokenWithClaims(
+                customerUser.getSupabaseUserId(),
+                customerUser.getEmail(),
+                Map.of("app_metadata", Map.of("roles", List.of("ADMIN")))
+        );
+
+        mockMvc.perform(get("/api/roles")
+                        .header("Authorization", "Bearer " + escalatedCustomerJwt))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/users")
+                        .header("Authorization", "Bearer " + escalatedCustomerJwt))
+                .andExpect(status().isForbidden());
+
+        String hs256Token = JwtTestHelper.createUnsupportedHs256Token(
+                adminUser.getSupabaseUserId(),
+                adminUser.getEmail()
+        );
+
+        mockMvc.perform(get("/api/roles")
+                        .header("Authorization", "Bearer " + hs256Token))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void internalRolesEndpointRequiresInternalGatewayKeyOrAdmin() throws Exception {
         mockMvc.perform(get("/api/users/internal/roles")
                         .param("supabaseUserId", customerUser.getSupabaseUserId()))
@@ -178,6 +242,6 @@ class RoleAuthorizationIntegrationTest {
         mockMvc.perform(get("/api/users/internal/jwt-config")
                         .header(InternalApiKeyFilter.INTERNAL_KEY_HEADER, "test-internal-gateway-key"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.jwksUri").value("https://test.supabase.co/auth/v1/.well-known/jwks.json"));
+                .andExpect(jsonPath("$.jwksUri").value("http://127.0.0.1:" + jwksPort + "/auth/v1/.well-known/jwks.json"));
     }
 }

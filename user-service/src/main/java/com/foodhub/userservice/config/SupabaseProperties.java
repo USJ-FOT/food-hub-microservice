@@ -12,8 +12,6 @@ import org.springframework.stereotype.Component;
 public class SupabaseProperties {
     private String projectUrl;
     private String anonKey;
-    private String serviceRoleKey;
-    private String jwtSecret;
     private String jwksUri;
     private String jwtIssuer;
     private String jwtAudience = "authenticated";

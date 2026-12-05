@@ -20,6 +20,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -79,20 +80,7 @@ class GatewayRbacSecurityIntegrationTest {
                 return;
             }
             String query = exchange.getRequestURI().getRawQuery();
-            String payloadText = null;
-            if (query != null && query.contains("supabaseUserId=fallback-kitchen-sub")) {
-                payloadText = """
-                        {"userId":"u-1","supabaseUserId":"fallback-kitchen-sub","email":"chef@foodhub.com","status":"ACTIVE","roles":["KITCHEN_STAFF"]}
-                        """;
-            } else if (query != null && query.contains("supabaseUserId=stale-jwt-admin-sub")) {
-                payloadText = """
-                        {"userId":"u-2","supabaseUserId":"stale-jwt-admin-sub","email":"admin@foodhub.com","status":"ACTIVE","roles":["CUSTOMER","ADMIN"]}
-                        """;
-            } else if (query != null && query.contains("supabaseUserId=suspended-sub")) {
-                payloadText = """
-                        {"userId":"u-3","supabaseUserId":"suspended-sub","email":"suspended@foodhub.com","status":"SUSPENDED","roles":["ADMIN"]}
-                        """;
-            }
+            String payloadText = resolveStubRolesPayload(query);
             if (payloadText == null) {
                 exchange.sendResponseHeaders(404, -1);
                 exchange.close();
@@ -123,6 +111,53 @@ class GatewayRbacSecurityIntegrationTest {
         downstreamStub.start();
     }
 
+    private static String resolveStubRolesPayload(String query) {
+        if (query == null) {
+            return null;
+        }
+        if (query.contains("supabaseUserId=cust-1")) {
+            return """
+                    {"userId":"u-cust","supabaseUserId":"cust-1","email":"cust@foodhub.com","status":"ACTIVE","roles":["CUSTOMER"]}
+                    """;
+        }
+        if (query.contains("supabaseUserId=kitch-1")) {
+            return """
+                    {"userId":"u-kitch","supabaseUserId":"kitch-1","email":"chef@foodhub.com","status":"ACTIVE","roles":["KITCHEN_STAFF"]}
+                    """;
+        }
+        if (query.contains("supabaseUserId=deliv-1")) {
+            return """
+                    {"userId":"u-deliv","supabaseUserId":"deliv-1","email":"rider@foodhub.com","status":"ACTIVE","roles":["DELIVERY_STAFF"]}
+                    """;
+        }
+        if (query.contains("supabaseUserId=mgr-1")) {
+            return """
+                    {"userId":"u-mgr","supabaseUserId":"mgr-1","email":"mgr@foodhub.com","status":"ACTIVE","roles":["RESTAURANT_MANAGER"]}
+                    """;
+        }
+        if (query.contains("supabaseUserId=adm-1")) {
+            return """
+                    {"userId":"u-adm","supabaseUserId":"adm-1","email":"admin@foodhub.com","status":"ACTIVE","roles":["ADMIN"]}
+                    """;
+        }
+        if (query.contains("supabaseUserId=verified-user-uuid")) {
+            return """
+                    {"userId":"u-ver","supabaseUserId":"verified-user-uuid","email":"verified@foodhub.com","status":"ACTIVE","roles":["CUSTOMER"]}
+                    """;
+        }
+        if (query.contains("supabaseUserId=ec-cust-1")) {
+            return """
+                    {"userId":"u-ec","supabaseUserId":"ec-cust-1","email":"ec-cust@foodhub.com","status":"ACTIVE","roles":["CUSTOMER"]}
+                    """;
+        }
+        if (query.contains("supabaseUserId=suspended-sub")) {
+            return """
+                    {"userId":"u-susp","supabaseUserId":"suspended-sub","email":"suspended@foodhub.com","status":"SUSPENDED","roles":["ADMIN"]}
+                    """;
+        }
+        return null;
+    }
+
     @AfterAll
     static void stopStubServer() {
         if (downstreamStub != null) {
@@ -140,10 +175,8 @@ class GatewayRbacSecurityIntegrationTest {
         registry.add("KITCHEN_SERVICE_URL", () -> stubUrl);
         registry.add("FULFILMENT_SERVICE_URL", () -> stubUrl);
 
-        registry.add("security.jwt.secret", () -> GatewayJwtTestHelper.TEST_SECRET);
         registry.add("security.jwt.user-service-url", () -> stubUrl);
         registry.add("security.jwt.internal-api-key", () -> "test-gateway-internal-key");
-        registry.add("security.jwt.role-fallback-enabled", () -> "true");
     }
 
     private WebTestClient client() {
@@ -190,12 +223,12 @@ class GatewayRbacSecurityIntegrationTest {
     }
 
     @Test
-    void enforcesRoleBasedAccessControlAcrossServices() {
-        String customerToken = GatewayJwtTestHelper.signHs256("cust-1", "cust@foodhub.com", List.of("CUSTOMER"), 300);
-        String kitchenToken = GatewayJwtTestHelper.signHs256("kitch-1", "chef@foodhub.com", List.of("KITCHEN_STAFF"), 300);
-        String deliveryToken = GatewayJwtTestHelper.signHs256("deliv-1", "rider@foodhub.com", List.of("DELIVERY_STAFF"), 300);
-        String managerToken = GatewayJwtTestHelper.signHs256("mgr-1", "mgr@foodhub.com", List.of("RESTAURANT_MANAGER"), 300);
-        String adminToken = GatewayJwtTestHelper.signHs256("adm-1", "admin@foodhub.com", List.of("ADMIN"), 300);
+    void enforcesRoleBasedAccessControlAcrossServicesUsingUserServiceRoles() {
+        String customerToken = GatewayJwtTestHelper.signEs256(stubEcKey, "cust-1", "cust@foodhub.com");
+        String kitchenToken = GatewayJwtTestHelper.signEs256(stubEcKey, "kitch-1", "chef@foodhub.com");
+        String deliveryToken = GatewayJwtTestHelper.signEs256(stubEcKey, "deliv-1", "rider@foodhub.com");
+        String managerToken = GatewayJwtTestHelper.signEs256(stubEcKey, "mgr-1", "mgr@foodhub.com");
+        String adminToken = GatewayJwtTestHelper.signEs256(stubEcKey, "adm-1", "admin@foodhub.com");
 
         // Customer allowed vs denied
         client().post().uri("/api/orders")
@@ -247,8 +280,13 @@ class GatewayRbacSecurityIntegrationTest {
                 .exchange()
                 .expectStatus().isForbidden();
 
-        // Admin allowed on user role management, but internal endpoint remains blocked externally
+        // Admin allowed on user role management & category updates, but internal endpoint remains blocked externally
         client().post().uri("/api/users/u-1/roles")
+                .header("Authorization", "Bearer " + adminToken)
+                .exchange()
+                .expectStatus().isOk();
+
+        client().put().uri("/api/categories/cat-1")
                 .header("Authorization", "Bearer " + adminToken)
                 .exchange()
                 .expectStatus().isOk();
@@ -261,8 +299,8 @@ class GatewayRbacSecurityIntegrationTest {
 
     @Test
     void stripsSpoofedClientHeadersAndForwardsVerifiedUserContext() {
-        String customerToken = GatewayJwtTestHelper.signHs256(
-                "verified-user-uuid", "verified@foodhub.com", List.of("CUSTOMER"), 300);
+        String customerToken = GatewayJwtTestHelper.signEs256(
+                stubEcKey, "verified-user-uuid", "verified@foodhub.com");
 
         client().post().uri("/api/orders")
                 .header("Authorization", "Bearer " + customerToken)
@@ -280,22 +318,9 @@ class GatewayRbacSecurityIntegrationTest {
     }
 
     @Test
-    void resolvesRolesFromUserServiceFallbackWhenAbsentInJwtClaims() {
-        String tokenWithoutAppRoles = GatewayJwtTestHelper.signHs256(
-                "fallback-kitchen-sub", "chef@foodhub.com", null, 300);
-
-        client().patch().uri("/api/kitchen/tickets/999/status")
-                .header("Authorization", "Bearer " + tokenWithoutAppRoles)
-                .exchange()
-                .expectStatus().isOk();
-
-        assertThat(lastSeenUserRoles.get()).isEqualTo("KITCHEN_STAFF");
-    }
-
-    @Test
-    void validatesAsymmetricEs256JwtUsingUserServiceConfigFallbackAndRejectsMalformedJwtWith401() throws Exception {
+    void ignoresJwtRoleClaimsAndRejectsMalformedOrHmacTokensWith401AndSuspendedUsersWith403() {
         String es256CustomerToken = GatewayJwtTestHelper.signEs256(
-                stubEcKey, "ec-cust-1", "ec-cust@foodhub.com", List.of("CUSTOMER"));
+                stubEcKey, "ec-cust-1", "ec-cust@foodhub.com");
 
         client().get().uri("/api/auth/me")
                 .header("Authorization", "Bearer " + es256CustomerToken)
@@ -307,6 +332,33 @@ class GatewayRbacSecurityIntegrationTest {
                 .exchange()
                 .expectStatus().isOk();
 
+        // Unknown user claiming ADMIN via JWT app_metadata/user_metadata must still be denied
+        String unprovisionedJwtWithSpoofedAdminClaim = GatewayJwtTestHelper.signEs256(
+                stubEcKey,
+                "unknown-sub",
+                "unknown@foodhub.com",
+                "authenticated",
+                300,
+                Map.of(
+                        "app_metadata", Map.of("roles", List.of("ADMIN")),
+                        "user_metadata", Map.of("roles", List.of("ADMIN")),
+                        "role", "authenticated"
+                )
+        );
+        client().get().uri("/api/users")
+                .header("Authorization", "Bearer " + unprovisionedJwtWithSpoofedAdminClaim)
+                .exchange()
+                .expectStatus().isForbidden();
+
+        // Suspended user is denied even if DB record has ADMIN role
+        String suspendedToken = GatewayJwtTestHelper.signEs256(
+                stubEcKey, "suspended-sub", "suspended@foodhub.com");
+        client().get().uri("/api/users")
+                .header("Authorization", "Bearer " + suspendedToken)
+                .exchange()
+                .expectStatus().isForbidden();
+
+        // Malformed or legacy HMAC tokens fail with 401
         client().get().uri("/api/auth/me")
                 .header("Authorization", "Bearer malformed-token")
                 .exchange()
@@ -314,36 +366,11 @@ class GatewayRbacSecurityIntegrationTest {
                 .expectBody()
                 .jsonPath("$.status").isEqualTo(401)
                 .jsonPath("$.path").isEqualTo("/api/auth/me");
-    }
 
-    @Test
-    void authoritativeUserServiceRolesOverrideStaleJwtClaimsAndDenySuspendedUsers() {
-        String staleJwtWithOnlyCustomer = GatewayJwtTestHelper.signHs256(
-                "stale-jwt-admin-sub", "admin@foodhub.com", List.of("CUSTOMER"), 300);
-
-        client().get().uri("/api/users")
-                .header("Authorization", "Bearer " + staleJwtWithOnlyCustomer)
+        String hmacToken = GatewayJwtTestHelper.signUnsupportedHs256("cust-1", "cust@foodhub.com");
+        client().get().uri("/api/auth/me")
+                .header("Authorization", "Bearer " + hmacToken)
                 .exchange()
-                .expectStatus().isOk();
-
-        client().post().uri("/api/users/u-2/roles")
-                .header("Authorization", "Bearer " + staleJwtWithOnlyCustomer)
-                .exchange()
-                .expectStatus().isOk();
-
-        client().put().uri("/api/categories/cat-1")
-                .header("Authorization", "Bearer " + staleJwtWithOnlyCustomer)
-                .exchange()
-                .expectStatus().isOk();
-
-        assertThat(lastSeenUserRoles.get()).contains("ADMIN");
-
-        String suspendedAdminToken = GatewayJwtTestHelper.signHs256(
-                "suspended-sub", "suspended@foodhub.com", List.of("ADMIN"), 300);
-
-        client().get().uri("/api/users")
-                .header("Authorization", "Bearer " + suspendedAdminToken)
-                .exchange()
-                .expectStatus().isForbidden();
+                .expectStatus().isUnauthorized();
     }
 }

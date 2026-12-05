@@ -12,7 +12,6 @@ import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -25,9 +24,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
-import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -45,7 +41,6 @@ public class SupabaseReactiveJwtDecoder implements ReactiveJwtDecoder {
     private final JwtAuthProperties properties;
     private final WebClient webClient;
     private final Map<String, ReactiveJwtDecoder> jwksDecoders = new ConcurrentHashMap<>();
-    private final Map<MacAlgorithm, ReactiveJwtDecoder> hmacDecoders = new ConcurrentHashMap<>();
     private final AtomicReference<ResolvedJwtConfig> discoveredJwtConfig = new AtomicReference<>();
 
     public SupabaseReactiveJwtDecoder(JwtAuthProperties properties) {
@@ -64,14 +59,12 @@ public class SupabaseReactiveJwtDecoder implements ReactiveJwtDecoder {
         this.properties = properties;
         this.webClient = webClientBuilder.build();
         String resolvedJwksUri = properties.resolveJwksUri();
-        if (properties.isEnabled()
-                && (resolvedJwksUri == null || resolvedJwksUri.isBlank())
-                && (properties.getSecret() == null || properties.getSecret().isBlank())) {
+        if (properties.isEnabled() && (resolvedJwksUri == null || resolvedJwksUri.isBlank())) {
             if (canDiscoverFromUserService()) {
                 log.info("security.jwt.jwks-uri/project-url is not configured; asymmetric JWT verification will fall back to user-service ({}/api/users/internal/jwt-config).",
                         normalizeBaseUrl(properties.getUserServiceUrl()));
             } else {
-                log.warn("Neither security.jwt.jwks-uri/project-url nor security.jwt.secret is configured; all JWT-authenticated requests will be rejected.");
+                log.warn("security.jwt.jwks-uri/project-url is not configured; all JWT-authenticated requests will be rejected.");
             }
         }
     }
@@ -98,33 +91,21 @@ public class SupabaseReactiveJwtDecoder implements ReactiveJwtDecoder {
     }
 
     private Mono<ReactiveJwtDecoder> resolveDecoder(Algorithm alg) {
-        if (JWSAlgorithm.Family.HMAC_SHA.contains(alg)) {
-            String secret = properties.getSecret();
-            if (secret == null || secret.isBlank()) {
-                return Mono.error(new JwtException("HMAC JWT received, but security.jwt.secret is not configured"));
-            }
-            try {
-                MacAlgorithm macAlg = mapMacAlgorithm(alg);
-                return Mono.just(hmacDecoders.computeIfAbsent(macAlg, a -> buildHmacDecoder(secret, a)));
-            } catch (JwtException ex) {
-                return Mono.error(ex);
-            }
+        if (!JWSAlgorithm.Family.RSA.contains(alg) && !JWSAlgorithm.Family.EC.contains(alg)) {
+            return Mono.error(new BadJwtException("Unsupported JWT algorithm: " + alg.getName()));
         }
 
-        if (JWSAlgorithm.Family.RSA.contains(alg) || JWSAlgorithm.Family.EC.contains(alg)) {
-            SignatureAlgorithm sigAlg;
-            try {
-                sigAlg = mapSignatureAlgorithm(alg);
-            } catch (JwtException ex) {
-                return Mono.error(ex);
-            }
-            return resolveJwtConfig()
-                    .map(config -> jwksDecoders.computeIfAbsent(
-                            config.jwksUri() + ":" + sigAlg.getName() + ":" + (config.issuer() != null ? config.issuer() : ""),
-                            key -> buildJwksDecoder(config.jwksUri(), config.issuer(), sigAlg)));
+        SignatureAlgorithm sigAlg;
+        try {
+            sigAlg = mapSignatureAlgorithm(alg);
+        } catch (JwtException ex) {
+            return Mono.error(ex);
         }
 
-        return Mono.error(new BadJwtException("Unsupported JWT algorithm: " + alg.getName()));
+        return resolveJwtConfig()
+                .map(config -> jwksDecoders.computeIfAbsent(
+                        config.jwksUri() + ":" + sigAlg.getName() + ":" + (config.issuer() != null ? config.issuer() : ""),
+                        key -> buildJwksDecoder(config.jwksUri(), config.issuer(), sigAlg)));
     }
 
     private Mono<ResolvedJwtConfig> resolveJwtConfig() {
@@ -177,15 +158,6 @@ public class SupabaseReactiveJwtDecoder implements ReactiveJwtDecoder {
                 && !properties.getInternalApiKey().isBlank();
     }
 
-    private ReactiveJwtDecoder buildHmacDecoder(String secret, MacAlgorithm macAlgorithm) {
-        SecretKey key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), macAlgorithm.getName());
-        NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withSecretKey(key)
-                .macAlgorithm(macAlgorithm)
-                .build();
-        decoder.setJwtValidator(buildValidator(normalizeBlankToNull(properties.getIssuer())));
-        return decoder;
-    }
-
     private ReactiveJwtDecoder buildJwksDecoder(String jwksUri, String issuer, SignatureAlgorithm signatureAlgorithm) {
         NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withJwkSetUri(jwksUri)
                 .jwsAlgorithm(signatureAlgorithm)
@@ -216,13 +188,6 @@ public class SupabaseReactiveJwtDecoder implements ReactiveJwtDecoder {
         }
 
         return new DelegatingOAuth2TokenValidator<>(validators);
-    }
-
-    private MacAlgorithm mapMacAlgorithm(Algorithm alg) {
-        if (JWSAlgorithm.HS256.equals(alg)) return MacAlgorithm.HS256;
-        if (JWSAlgorithm.HS384.equals(alg)) return MacAlgorithm.HS384;
-        if (JWSAlgorithm.HS512.equals(alg)) return MacAlgorithm.HS512;
-        throw new BadJwtException("Unsupported HMAC algorithm: " + alg.getName());
     }
 
     private SignatureAlgorithm mapSignatureAlgorithm(Algorithm alg) {

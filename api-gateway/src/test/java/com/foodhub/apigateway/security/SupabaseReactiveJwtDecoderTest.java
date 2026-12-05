@@ -23,51 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SupabaseReactiveJwtDecoderTest {
 
     @Test
-    void validatesValidHs256TokenAndRejectsInvalidTokens() {
-        JwtAuthProperties props = new JwtAuthProperties();
-        props.setSecret(GatewayJwtTestHelper.TEST_SECRET);
-        props.setAudience("authenticated");
-        SupabaseReactiveJwtDecoder decoder = new SupabaseReactiveJwtDecoder(props);
-
-        String valid = GatewayJwtTestHelper.signHs256("sub-123", "a@b.com", List.of("CUSTOMER"), 300);
-        StepVerifier.create(decoder.decode(valid))
-                .assertNext(jwt -> {
-                    assertThat(jwt.getSubject()).isEqualTo("sub-123");
-                    assertThat(jwt.getClaimAsString("email")).isEqualTo("a@b.com");
-                })
-                .verifyComplete();
-
-        String expired = GatewayJwtTestHelper.signHs256("sub-123", "a@b.com", List.of("CUSTOMER"), -120);
-        StepVerifier.create(decoder.decode(expired))
-                .expectError(JwtException.class)
-                .verify();
-
-        String tampered = valid.substring(0, valid.lastIndexOf('.') + 1) + "tamperedSignature";
-        StepVerifier.create(decoder.decode(tampered))
-                .expectError(JwtException.class)
-                .verify();
-
-        String wrongAudience = GatewayJwtTestHelper.signHs256(
-                GatewayJwtTestHelper.TEST_SECRET, "sub-123", "a@b.com", "wrong-aud", List.of("CUSTOMER"), 300);
-        StepVerifier.create(decoder.decode(wrongAudience))
-                .expectError(JwtException.class)
-                .verify();
-
-        String unsignedHeader = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString("{\"alg\":\"none\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
-        String payload = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString("{\"sub\":\"hacker\"}".getBytes(StandardCharsets.UTF_8));
-        StepVerifier.create(decoder.decode(unsignedHeader + "." + payload + "."))
-                .expectError(BadJwtException.class)
-                .verify();
-
-        StepVerifier.create(decoder.decode("not-a-jwt"))
-                .expectError(BadJwtException.class)
-                .verify();
-    }
-
-    @Test
-    void validatesAsymmetricRs256AndEs256TokensAgainstProjectUrlDerivedJwksEndpoint() throws Exception {
+    void validatesAsymmetricRs256AndEs256TokensAndRejectsInvalidOrHmacTokens() throws Exception {
         RSAKey rsaKey = new RSAKeyGenerator(2048).keyID("test-rsa-1").generate();
         ECKey ecKey = new ECKeyGenerator(Curve.P_256).keyID("test-ec-1").generate();
         byte[] jwkSetJson = new JWKSet(List.of(rsaKey.toPublicJWK(), ecKey.toPublicJWK()))
@@ -90,7 +46,7 @@ class SupabaseReactiveJwtDecoderTest {
             props.setAudience("authenticated");
             SupabaseReactiveJwtDecoder decoder = new SupabaseReactiveJwtDecoder(props);
 
-            String rs256Token = GatewayJwtTestHelper.signRs256(rsaKey, "rsa-user-1", "rsa@foodhub.com", List.of("ADMIN"));
+            String rs256Token = GatewayJwtTestHelper.signRs256(rsaKey, "rsa-user-1", "rsa@foodhub.com");
             StepVerifier.create(decoder.decode(rs256Token))
                     .assertNext(jwt -> {
                         assertThat(jwt.getSubject()).isEqualTo("rsa-user-1");
@@ -98,13 +54,45 @@ class SupabaseReactiveJwtDecoderTest {
                     })
                     .verifyComplete();
 
-            String es256Token = GatewayJwtTestHelper.signEs256(ecKey, "ec-user-1", "ec@foodhub.com", List.of("CUSTOMER"));
+            String es256Token = GatewayJwtTestHelper.signEs256(ecKey, "ec-user-1", "ec@foodhub.com");
             StepVerifier.create(decoder.decode(es256Token))
                     .assertNext(jwt -> {
                         assertThat(jwt.getSubject()).isEqualTo("ec-user-1");
                         assertThat(jwt.getClaimAsString("email")).isEqualTo("ec@foodhub.com");
                     })
                     .verifyComplete();
+
+            String expired = GatewayJwtTestHelper.signEs256(ecKey, "sub-123", "a@b.com", "authenticated", -120);
+            StepVerifier.create(decoder.decode(expired))
+                    .expectError(JwtException.class)
+                    .verify();
+
+            String tampered = es256Token.substring(0, es256Token.lastIndexOf('.') + 1) + "tamperedSignature";
+            StepVerifier.create(decoder.decode(tampered))
+                    .expectError(JwtException.class)
+                    .verify();
+
+            String wrongAudience = GatewayJwtTestHelper.signEs256(ecKey, "sub-123", "a@b.com", "wrong-aud", 300);
+            StepVerifier.create(decoder.decode(wrongAudience))
+                    .expectError(JwtException.class)
+                    .verify();
+
+            String hmacToken = GatewayJwtTestHelper.signUnsupportedHs256("sub-123", "a@b.com");
+            StepVerifier.create(decoder.decode(hmacToken))
+                    .expectError(BadJwtException.class)
+                    .verify();
+
+            String unsignedHeader = Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString("{\"alg\":\"none\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
+            String payload = Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString("{\"sub\":\"hacker\"}".getBytes(StandardCharsets.UTF_8));
+            StepVerifier.create(decoder.decode(unsignedHeader + "." + payload + "."))
+                    .expectError(BadJwtException.class)
+                    .verify();
+
+            StepVerifier.create(decoder.decode("not-a-jwt"))
+                    .expectError(BadJwtException.class)
+                    .verify();
         } finally {
             jwksServer.stop(0);
         }
@@ -148,7 +136,7 @@ class SupabaseReactiveJwtDecoderTest {
             props.setAudience("authenticated");
             SupabaseReactiveJwtDecoder decoder = new SupabaseReactiveJwtDecoder(props);
 
-            String es256Token = GatewayJwtTestHelper.signEs256(ecKey, "ec-fallback-1", "ec@foodhub.com", List.of("CUSTOMER"));
+            String es256Token = GatewayJwtTestHelper.signEs256(ecKey, "ec-fallback-1", "ec@foodhub.com");
             StepVerifier.create(decoder.decode(es256Token))
                     .assertNext(jwt -> {
                         assertThat(jwt.getSubject()).isEqualTo("ec-fallback-1");

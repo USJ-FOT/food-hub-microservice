@@ -38,11 +38,6 @@ public class UserServiceRoleClient {
                 && !properties.getInternalApiKey().isBlank();
     }
 
-    public Mono<Set<String>> fetchRoles(String supabaseUserId, String email) {
-        return lookupAuthoritativeRoles(supabaseUserId, email, null)
-                .map(RoleLookupResult::roles);
-    }
-
     public Mono<RoleLookupResult> lookupAuthoritativeRoles(String supabaseUserId, String email, Instant jwtIssuedAt) {
         if (!isConfigured()) {
             return Mono.just(RoleLookupResult.notFound());

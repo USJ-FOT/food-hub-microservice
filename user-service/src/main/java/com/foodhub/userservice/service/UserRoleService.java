@@ -1,6 +1,5 @@
 package com.foodhub.userservice.service;
 
-import com.foodhub.userservice.client.SupabaseAuthClient;
 import com.foodhub.userservice.dto.role.UserRolesResponse;
 import com.foodhub.userservice.entity.Role;
 import com.foodhub.userservice.entity.RoleName;
@@ -11,15 +10,9 @@ import com.foodhub.userservice.entity.UserStatus;
 import com.foodhub.userservice.exception.ResourceNotFoundException;
 import com.foodhub.userservice.repository.UserRepository;
 import com.foodhub.userservice.repository.UserRoleRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -27,25 +20,20 @@ import java.util.UUID;
 @Service
 public class UserRoleService {
 
-    private static final Logger log = LoggerFactory.getLogger(UserRoleService.class);
-
     private final UserRepository userRepository;
     private final UserRoleRepository userRoleRepository;
     private final RoleService roleService;
-    private final SupabaseAuthClient supabaseAuthClient;
     private final UserMapper userMapper;
 
     public UserRoleService(
             UserRepository userRepository,
             UserRoleRepository userRoleRepository,
             RoleService roleService,
-            SupabaseAuthClient supabaseAuthClient,
             UserMapper userMapper
     ) {
         this.userRepository = userRepository;
         this.userRoleRepository = userRoleRepository;
         this.roleService = roleService;
-        this.supabaseAuthClient = supabaseAuthClient;
         this.userMapper = userMapper;
     }
 
@@ -73,7 +61,6 @@ public class UserRoleService {
             user.getRoles().add(savedRole);
         }
 
-        syncSupabaseRoles(user);
         return userMapper.toUserRolesResponse(user);
     }
 
@@ -96,7 +83,6 @@ public class UserRoleService {
             userRepository.saveAndFlush(user);
         }
 
-        syncSupabaseRoles(user);
         return userMapper.toUserRolesResponse(user);
     }
 
@@ -142,21 +128,6 @@ public class UserRoleService {
             }
             return userMapper.toUserRolesResponse(user);
         });
-    }
-
-    public void syncSupabaseRoles(User user) {
-        if (user.getSupabaseUserId() == null || user.getSupabaseUserId().isBlank()) {
-            return;
-        }
-        List<String> roles = new ArrayList<>(userMapper.extractRoleNames(user));
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("roles", roles);
-        metadata.put("foodhub_user_id", user.getId().toString());
-        try {
-            supabaseAuthClient.updateUserAppMetadata(user.getSupabaseUserId(), metadata);
-        } catch (RuntimeException ex) {
-            log.warn("Supabase app_metadata sync deferred for user {}: {}", user.getId(), ex.getMessage());
-        }
     }
 
     private UUID parseUuid(String raw, String fieldName) {

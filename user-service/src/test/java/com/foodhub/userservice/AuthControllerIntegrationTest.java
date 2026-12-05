@@ -1,27 +1,40 @@
 package com.foodhub.userservice;
 
 import com.foodhub.userservice.client.SupabaseAuthClient;
+import com.foodhub.userservice.entity.RoleName;
 import com.foodhub.userservice.entity.User;
 import com.foodhub.userservice.entity.UserStatus;
 import com.foodhub.userservice.repository.UserRepository;
 import com.foodhub.userservice.service.EmailService;
+import com.foodhub.userservice.service.UserRoleService;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-import java.util.List;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -33,6 +46,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 class AuthControllerIntegrationTest {
 
+    private static HttpServer jwksServer;
+    private static int jwksPort;
+
     @Autowired
     private WebApplicationContext context;
 
@@ -40,7 +56,7 @@ class AuthControllerIntegrationTest {
     private UserRepository userRepository;
 
     @Autowired
-    private com.foodhub.userservice.service.UserRoleService userRoleService;
+    private UserRoleService userRoleService;
 
     @MockitoBean
     private SupabaseAuthClient supabaseAuthClient;
@@ -49,6 +65,33 @@ class AuthControllerIntegrationTest {
     private EmailService emailService;
 
     private MockMvc mockMvc;
+
+    @BeforeAll
+    static void startJwksServer() throws IOException {
+        jwksServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        jwksPort = jwksServer.getAddress().getPort();
+        byte[] body = JwtTestHelper.jwkSetJson().getBytes(StandardCharsets.UTF_8);
+        jwksServer.createContext("/auth/v1/.well-known/jwks.json", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        jwksServer.start();
+    }
+
+    @AfterAll
+    static void stopJwksServer() {
+        if (jwksServer != null) {
+            jwksServer.stop(0);
+        }
+    }
+
+    @DynamicPropertySource
+    static void registerDynamicProperties(DynamicPropertyRegistry registry) {
+        registry.add("supabase.jwks-uri", () -> "http://127.0.0.1:" + jwksPort + "/auth/v1/.well-known/jwks.json");
+    }
 
     @BeforeEach
     void setup() {
@@ -151,7 +194,7 @@ class AuthControllerIntegrationTest {
                 .andExpect(status().isUnauthorized());
 
         String supabaseId = UUID.randomUUID().toString();
-        String jwt = JwtTestHelper.createSupabaseToken(supabaseId, "newuser@foodhub.com", List.of("CUSTOMER"));
+        String jwt = JwtTestHelper.createToken(supabaseId, "newuser@foodhub.com");
 
         mockMvc.perform(get("/api/auth/me")
                         .header("Authorization", "Bearer " + jwt))
@@ -162,7 +205,7 @@ class AuthControllerIntegrationTest {
     }
 
     @Test
-    void loginSyncsExistingUserRolesBeforeSignInWithPassword() throws Exception {
+    void loginReturnsPostgresRolesWithoutSupabaseMetadataSync() throws Exception {
         String supabaseId = UUID.randomUUID().toString();
         User admin = new User();
         admin.setEmail("adminlogin@foodhub.com");
@@ -172,8 +215,8 @@ class AuthControllerIntegrationTest {
         admin.setPasswordHash("hashed");
         admin.setStatus(UserStatus.ACTIVE);
         admin = userRepository.save(admin);
-        userRoleService.assignRole(admin.getId().toString(), com.foodhub.userservice.entity.RoleName.ADMIN);
-        org.mockito.Mockito.reset(supabaseAuthClient);
+        userRoleService.assignRole(admin.getId().toString(), RoleName.ADMIN);
+        Mockito.reset(supabaseAuthClient);
 
         when(supabaseAuthClient.signInWithPassword("adminlogin@foodhub.com", "StrongPass123!"))
                 .thenReturn(new SupabaseAuthClient.SupabaseAuthResult(
@@ -197,8 +240,7 @@ class AuthControllerIntegrationTest {
                 .andExpect(jsonPath("$.accessToken").value("fresh-token"))
                 .andExpect(jsonPath("$.user.roles", hasItem("ADMIN")));
 
-        var inOrder = org.mockito.Mockito.inOrder(supabaseAuthClient);
-        inOrder.verify(supabaseAuthClient).updateUserAppMetadata(eq(supabaseId), anyMap());
-        inOrder.verify(supabaseAuthClient).signInWithPassword("adminlogin@foodhub.com", "StrongPass123!");
+        verify(supabaseAuthClient).signInWithPassword("adminlogin@foodhub.com", "StrongPass123!");
+        verifyNoMoreInteractions(supabaseAuthClient);
     }
 }

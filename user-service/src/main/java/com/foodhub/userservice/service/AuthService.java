@@ -76,7 +76,6 @@ public class AuthService {
 
         User saved = userRepository.save(user);
         userRoleService.assignDefaultRoleIfEmpty(saved);
-        userRoleService.syncSupabaseRoles(saved);
 
         sendWelcomeEmailSafely(saved);
 
@@ -92,28 +91,12 @@ public class AuthService {
     @Transactional
     public AuthResponse login(LoginRequest request) {
         String normalizedEmail = request.getEmail().trim().toLowerCase();
-        boolean syncedBeforeSignIn = false;
-        var existingOpt = userRepository.findByEmailWithRoles(normalizedEmail);
-        if (existingOpt.isPresent()) {
-            User existing = existingOpt.get();
-            if (existing.getStatus() == UserStatus.ACTIVE
-                    && existing.getSupabaseUserId() != null
-                    && !existing.getSupabaseUserId().isBlank()) {
-                userRoleService.syncSupabaseRoles(existing);
-                syncedBeforeSignIn = true;
-            }
-        }
-
         SupabaseAuthClient.SupabaseAuthResult authResult =
                 supabaseAuthClient.signInWithPassword(normalizedEmail, request.getPassword());
 
         User user = userService.findOrProvisionSupabaseUser(authResult.supabaseUserId(), normalizedEmail);
         if (user.getStatus() != UserStatus.ACTIVE) {
             throw new ForbiddenOperationException("User account is " + user.getStatus().name().toLowerCase());
-        }
-
-        if (!syncedBeforeSignIn) {
-            userRoleService.syncSupabaseRoles(user);
         }
 
         return AuthResponse.builder()

@@ -33,7 +33,7 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    @Operation(summary = "Login with email and password", description = "Authenticates via Supabase Auth and returns JWT tokens with FoodHub roles")
+    @Operation(summary = "Login with email and password", description = "Authenticates via Supabase Auth and returns JWT tokens with FoodHub PostgreSQL roles")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
         return ResponseEntity.ok(authService.login(request));
     }

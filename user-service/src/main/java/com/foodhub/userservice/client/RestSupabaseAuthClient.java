@@ -79,50 +79,6 @@ public class RestSupabaseAuthClient implements SupabaseAuthClient {
         return toResult(response, null);
     }
 
-    @Override
-    public void updateUserAppMetadata(String supabaseUserId, Map<String, Object> appMetadata) {
-        if (supabaseUserId == null || supabaseUserId.isBlank()) {
-            return;
-        }
-        String serviceRoleKey = properties.getServiceRoleKey();
-        String baseUrl = properties.normalizeProjectUrl();
-        if (baseUrl.isBlank() || serviceRoleKey == null || serviceRoleKey.isBlank() || "test-key".equals(serviceRoleKey)) {
-            log.debug("Skipping Supabase app_metadata sync for user {} because service role key is not configured", supabaseUserId);
-            return;
-        }
-
-        try {
-            restClient.put()
-                    .uri(baseUrl + "/auth/v1/admin/users/" + supabaseUserId)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .headers(headers -> {
-                        headers.set("apikey", serviceRoleKey);
-                        if (!isOpaqueSecretKey(serviceRoleKey)) {
-                            headers.setBearerAuth(serviceRoleKey);
-                        }
-                    })
-                    .body(Map.of("app_metadata", appMetadata))
-                    .retrieve()
-                    .onStatus(HttpStatusCode::isError, (req, res) -> {
-                        HttpStatus status = HttpStatus.resolve(res.getStatusCode().value());
-                        throw new SupabaseAuthException(
-                                "Failed to sync roles with Supabase Auth Admin API",
-                                status != null ? status : HttpStatus.BAD_GATEWAY
-                        );
-                    })
-                    .toBodilessEntity();
-        } catch (SupabaseAuthException ex) {
-            throw ex;
-        } catch (RestClientException ex) {
-            log.warn("Unable to reach Supabase Admin API for user {}: {}", supabaseUserId, ex.getMessage());
-            throw new SupabaseAuthException("Supabase Admin API unavailable", HttpStatus.BAD_GATEWAY, ex);
-        }
-    }
-
-    static boolean isOpaqueSecretKey(String key) {
-        return key.startsWith("sb_secret_") || key.chars().filter(c -> c == '.').count() != 2;
-    }
-
     private SupabaseSessionPayload postAuthRequest(String url, String apiKey, Map<String, Object> body, String defaultErrorMessage) {
         try {
             SupabaseSessionPayload payload = restClient.post()
