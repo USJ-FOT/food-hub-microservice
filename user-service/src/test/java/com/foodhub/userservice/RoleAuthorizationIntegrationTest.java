@@ -165,4 +165,19 @@ class RoleAuthorizationIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.roles", hasItem("CUSTOMER")));
     }
+
+    @Test
+    void internalJwtConfigEndpointRequiresInternalGatewayKeyOrAdmin() throws Exception {
+        mockMvc.perform(get("/api/users/internal/jwt-config"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/users/internal/jwt-config")
+                        .header("Authorization", "Bearer " + customerJwt))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/users/internal/jwt-config")
+                        .header(InternalApiKeyFilter.INTERNAL_KEY_HEADER, "test-internal-gateway-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.jwksUri").value("https://test.supabase.co/auth/v1/.well-known/jwks.json"));
+    }
 }

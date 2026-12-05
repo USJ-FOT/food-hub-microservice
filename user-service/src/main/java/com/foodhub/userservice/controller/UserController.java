@@ -1,5 +1,6 @@
 package com.foodhub.userservice.controller;
 
+import com.foodhub.userservice.config.SupabaseProperties;
 import com.foodhub.userservice.dto.UserCreateRequest;
 import com.foodhub.userservice.dto.UserResponse;
 import com.foodhub.userservice.dto.UserStatusUpdateRequest;
@@ -27,10 +28,16 @@ public class UserController {
 
     private final UserService userService;
     private final UserRoleService userRoleService;
+    private final SupabaseProperties supabaseProperties;
 
-    public UserController(UserService userService, UserRoleService userRoleService) {
+    public UserController(
+            UserService userService,
+            UserRoleService userRoleService,
+            SupabaseProperties supabaseProperties
+    ) {
         this.userService = userService;
         this.userRoleService = userRoleService;
+        this.supabaseProperties = supabaseProperties;
     }
 
     @PostMapping
@@ -127,5 +134,18 @@ public class UserController {
         return userRoleService.resolveRolesByIdentity(supabaseUserId, email)
                 .map(ResponseEntity::ok)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found for supplied identity"));
+    }
+
+    @GetMapping("/internal/jwt-config")
+    @PreAuthorize("hasAnyRole('INTERNAL_GATEWAY', 'ADMIN')")
+    @Operation(summary = "Get Supabase JWT verification config (Internal Gateway)", description = "Internal endpoint used by API Gateway to discover JWKS URI and issuer when not configured locally")
+    public ResponseEntity<InternalJwtConfigResponse> getInternalJwtConfig() {
+        return ResponseEntity.ok(new InternalJwtConfigResponse(
+                supabaseProperties.resolveJwksUri(),
+                supabaseProperties.resolveIssuer()
+        ));
+    }
+
+    public record InternalJwtConfigResponse(String jwksUri, String issuer) {
     }
 }

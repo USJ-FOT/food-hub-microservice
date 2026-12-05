@@ -9,6 +9,7 @@ import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.JwtException;
 import reactor.test.StepVerifier;
 
@@ -57,7 +58,11 @@ class SupabaseReactiveJwtDecoderTest {
         String payload = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString("{\"sub\":\"hacker\"}".getBytes(StandardCharsets.UTF_8));
         StepVerifier.create(decoder.decode(unsignedHeader + "." + payload + "."))
-                .expectError(JwtException.class)
+                .expectError(BadJwtException.class)
+                .verify();
+
+        StepVerifier.create(decoder.decode("not-a-jwt"))
+                .expectError(BadJwtException.class)
                 .verify();
     }
 
@@ -102,6 +107,56 @@ class SupabaseReactiveJwtDecoderTest {
                     .verifyComplete();
         } finally {
             jwksServer.stop(0);
+        }
+    }
+
+    @Test
+    void discoversJwksUriFromUserServiceWhenLocalJwksUriAndProjectUrlAreUnset() throws Exception {
+        ECKey ecKey = new ECKeyGenerator(Curve.P_256).keyID("fallback-ec-1").generate();
+        byte[] jwkSetJson = new JWKSet(List.of(ecKey.toPublicJWK()))
+                .toString()
+                .getBytes(StandardCharsets.UTF_8);
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        server.createContext("/auth/v1/.well-known/jwks.json", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, jwkSetJson.length);
+            exchange.getResponseBody().write(jwkSetJson);
+            exchange.close();
+        });
+        server.createContext("/api/users/internal/jwt-config", exchange -> {
+            String key = exchange.getRequestHeaders().getFirst("X-Gateway-Internal-Key");
+            if (!"internal-secret".equals(key)) {
+                exchange.sendResponseHeaders(403, -1);
+                exchange.close();
+                return;
+            }
+            byte[] payload = ("{\"jwksUri\":\"http://127.0.0.1:" + port + "/auth/v1/.well-known/jwks.json\",\"issuer\":null}")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, payload.length);
+            exchange.getResponseBody().write(payload);
+            exchange.close();
+        });
+        server.start();
+
+        try {
+            JwtAuthProperties props = new JwtAuthProperties();
+            props.setUserServiceUrl("http://127.0.0.1:" + port);
+            props.setInternalApiKey("internal-secret");
+            props.setAudience("authenticated");
+            SupabaseReactiveJwtDecoder decoder = new SupabaseReactiveJwtDecoder(props);
+
+            String es256Token = GatewayJwtTestHelper.signEs256(ecKey, "ec-fallback-1", "ec@foodhub.com", List.of("CUSTOMER"));
+            StepVerifier.create(decoder.decode(es256Token))
+                    .assertNext(jwt -> {
+                        assertThat(jwt.getSubject()).isEqualTo("ec-fallback-1");
+                        assertThat(jwt.getClaimAsString("email")).isEqualTo("ec@foodhub.com");
+                    })
+                    .verifyComplete();
+        } finally {
+            server.stop(0);
         }
     }
 }

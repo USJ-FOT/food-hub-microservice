@@ -2,6 +2,10 @@ package com.foodhub.apigateway;
 
 import com.foodhub.apigateway.filter.UserContextHeaderFilter;
 import com.foodhub.apigateway.security.GatewayJwtTestHelper;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -13,7 +17,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
-import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -26,6 +29,7 @@ class GatewayRbacSecurityIntegrationTest {
 
     private static HttpServer downstreamStub;
     private static int stubPort;
+    private static ECKey stubEcKey;
     private static final AtomicReference<String> lastSeenUserId = new AtomicReference<>();
     private static final AtomicReference<String> lastSeenUserEmail = new AtomicReference<>();
     private static final AtomicReference<String> lastSeenUserRoles = new AtomicReference<>();
@@ -36,9 +40,36 @@ class GatewayRbacSecurityIntegrationTest {
     private int gatewayPort;
 
     @BeforeAll
-    static void startStubServer() throws IOException {
+    static void startStubServer() throws Exception {
+        stubEcKey = new ECKeyGenerator(Curve.P_256).keyID("gateway-test-ec-1").generate();
+        byte[] jwkSetJson = new JWKSet(List.of(stubEcKey.toPublicJWK()))
+                .toString()
+                .getBytes(StandardCharsets.UTF_8);
+
         downstreamStub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         stubPort = downstreamStub.getAddress().getPort();
+
+        downstreamStub.createContext("/auth/v1/.well-known/jwks.json", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, jwkSetJson.length);
+            exchange.getResponseBody().write(jwkSetJson);
+            exchange.close();
+        });
+
+        downstreamStub.createContext("/api/users/internal/jwt-config", exchange -> {
+            String key = exchange.getRequestHeaders().getFirst("X-Gateway-Internal-Key");
+            if (!"test-gateway-internal-key".equals(key)) {
+                exchange.sendResponseHeaders(403, -1);
+                exchange.close();
+                return;
+            }
+            byte[] payload = ("{\"jwksUri\":\"http://127.0.0.1:" + stubPort + "/auth/v1/.well-known/jwks.json\",\"issuer\":null}")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, payload.length);
+            exchange.getResponseBody().write(payload);
+            exchange.close();
+        });
 
         downstreamStub.createContext("/api/users/internal/roles", exchange -> {
             String key = exchange.getRequestHeaders().getFirst("X-Gateway-Internal-Key");
@@ -241,5 +272,29 @@ class GatewayRbacSecurityIntegrationTest {
                 .expectStatus().isOk();
 
         assertThat(lastSeenUserRoles.get()).isEqualTo("KITCHEN_STAFF");
+    }
+
+    @Test
+    void validatesAsymmetricEs256JwtUsingUserServiceConfigFallbackAndRejectsMalformedJwtWith401() throws Exception {
+        String es256CustomerToken = GatewayJwtTestHelper.signEs256(
+                stubEcKey, "ec-cust-1", "ec-cust@foodhub.com", List.of("CUSTOMER"));
+
+        client().get().uri("/api/auth/me")
+                .header("Authorization", "Bearer " + es256CustomerToken)
+                .exchange()
+                .expectStatus().isOk();
+
+        client().get().uri("/api/orders/customer")
+                .header("Authorization", "Bearer " + es256CustomerToken)
+                .exchange()
+                .expectStatus().isOk();
+
+        client().get().uri("/api/auth/me")
+                .header("Authorization", "Bearer malformed-token")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401)
+                .jsonPath("$.path").isEqualTo("/api/auth/me");
     }
 }

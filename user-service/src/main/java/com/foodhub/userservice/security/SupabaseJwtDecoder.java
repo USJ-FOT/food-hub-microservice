@@ -12,6 +12,7 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
@@ -45,12 +46,12 @@ public class SupabaseJwtDecoder implements JwtDecoder {
     @Override
     public Jwt decode(String token) throws JwtException {
         if (token == null || token.isBlank()) {
-            throw new JwtException("Bearer token must not be empty");
+            throw new BadJwtException("Bearer token must not be empty");
         }
 
         Algorithm alg = extractAlgorithm(token);
         if (alg == null || Algorithm.NONE.equals(alg)) {
-            throw new JwtException("Unsigned JWT tokens are rejected");
+            throw new BadJwtException("Unsigned JWT tokens are rejected");
         }
 
         JwtDecoder delegate = resolveDecoder(alg);
@@ -62,7 +63,7 @@ public class SupabaseJwtDecoder implements JwtDecoder {
             SignedJWT signedJwt = SignedJWT.parse(token);
             return signedJwt.getHeader().getAlgorithm();
         } catch (ParseException ex) {
-            throw new JwtException("Malformed JWT token", ex);
+            throw new BadJwtException("Malformed JWT token", ex);
         }
     }
 
@@ -86,7 +87,7 @@ public class SupabaseJwtDecoder implements JwtDecoder {
                     key -> buildJwksDecoder(jwksUri, sigAlg));
         }
 
-        throw new JwtException("Unsupported JWT algorithm: " + alg.getName());
+        throw new BadJwtException("Unsupported JWT algorithm: " + alg.getName());
     }
 
     private JwtDecoder buildHmacDecoder(String secret, MacAlgorithm macAlgorithm) {
@@ -137,13 +138,13 @@ public class SupabaseJwtDecoder implements JwtDecoder {
         if (JWSAlgorithm.HS256.equals(alg)) return MacAlgorithm.HS256;
         if (JWSAlgorithm.HS384.equals(alg)) return MacAlgorithm.HS384;
         if (JWSAlgorithm.HS512.equals(alg)) return MacAlgorithm.HS512;
-        throw new JwtException("Unsupported HMAC algorithm: " + alg.getName());
+        throw new BadJwtException("Unsupported HMAC algorithm: " + alg.getName());
     }
 
     private SignatureAlgorithm mapSignatureAlgorithm(Algorithm alg) {
         SignatureAlgorithm resolved = SignatureAlgorithm.from(alg.getName());
         if (resolved == null) {
-            throw new JwtException("Unsupported signature algorithm: " + alg.getName());
+            throw new BadJwtException("Unsupported signature algorithm: " + alg.getName());
         }
         return resolved;
     }
