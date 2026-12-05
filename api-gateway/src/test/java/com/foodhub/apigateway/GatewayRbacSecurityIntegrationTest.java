@@ -78,9 +78,27 @@ class GatewayRbacSecurityIntegrationTest {
                 exchange.close();
                 return;
             }
-            byte[] payload = """
-                    {"userId":"u-1","supabaseUserId":"fallback-kitchen-sub","email":"chef@foodhub.com","status":"ACTIVE","roles":["KITCHEN_STAFF"]}
-                    """.getBytes(StandardCharsets.UTF_8);
+            String query = exchange.getRequestURI().getRawQuery();
+            String payloadText = null;
+            if (query != null && query.contains("supabaseUserId=fallback-kitchen-sub")) {
+                payloadText = """
+                        {"userId":"u-1","supabaseUserId":"fallback-kitchen-sub","email":"chef@foodhub.com","status":"ACTIVE","roles":["KITCHEN_STAFF"]}
+                        """;
+            } else if (query != null && query.contains("supabaseUserId=stale-jwt-admin-sub")) {
+                payloadText = """
+                        {"userId":"u-2","supabaseUserId":"stale-jwt-admin-sub","email":"admin@foodhub.com","status":"ACTIVE","roles":["CUSTOMER","ADMIN"]}
+                        """;
+            } else if (query != null && query.contains("supabaseUserId=suspended-sub")) {
+                payloadText = """
+                        {"userId":"u-3","supabaseUserId":"suspended-sub","email":"suspended@foodhub.com","status":"SUSPENDED","roles":["ADMIN"]}
+                        """;
+            }
+            if (payloadText == null) {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+                return;
+            }
+            byte[] payload = payloadText.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, payload.length);
             exchange.getResponseBody().write(payload);
@@ -296,5 +314,36 @@ class GatewayRbacSecurityIntegrationTest {
                 .expectBody()
                 .jsonPath("$.status").isEqualTo(401)
                 .jsonPath("$.path").isEqualTo("/api/auth/me");
+    }
+
+    @Test
+    void authoritativeUserServiceRolesOverrideStaleJwtClaimsAndDenySuspendedUsers() {
+        String staleJwtWithOnlyCustomer = GatewayJwtTestHelper.signHs256(
+                "stale-jwt-admin-sub", "admin@foodhub.com", List.of("CUSTOMER"), 300);
+
+        client().get().uri("/api/users")
+                .header("Authorization", "Bearer " + staleJwtWithOnlyCustomer)
+                .exchange()
+                .expectStatus().isOk();
+
+        client().post().uri("/api/users/u-2/roles")
+                .header("Authorization", "Bearer " + staleJwtWithOnlyCustomer)
+                .exchange()
+                .expectStatus().isOk();
+
+        client().put().uri("/api/categories/cat-1")
+                .header("Authorization", "Bearer " + staleJwtWithOnlyCustomer)
+                .exchange()
+                .expectStatus().isOk();
+
+        assertThat(lastSeenUserRoles.get()).contains("ADMIN");
+
+        String suspendedAdminToken = GatewayJwtTestHelper.signHs256(
+                "suspended-sub", "suspended@foodhub.com", List.of("ADMIN"), 300);
+
+        client().get().uri("/api/users")
+                .header("Authorization", "Bearer " + suspendedAdminToken)
+                .exchange()
+                .expectStatus().isForbidden();
     }
 }

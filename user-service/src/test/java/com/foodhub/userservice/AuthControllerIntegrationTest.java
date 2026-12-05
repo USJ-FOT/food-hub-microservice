@@ -39,6 +39,9 @@ class AuthControllerIntegrationTest {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private com.foodhub.userservice.service.UserRoleService userRoleService;
+
     @MockitoBean
     private SupabaseAuthClient supabaseAuthClient;
 
@@ -156,5 +159,46 @@ class AuthControllerIntegrationTest {
                 .andExpect(jsonPath("$.email").value("newuser@foodhub.com"))
                 .andExpect(jsonPath("$.supabaseUserId").value(supabaseId))
                 .andExpect(jsonPath("$.roles", hasItem("CUSTOMER")));
+    }
+
+    @Test
+    void loginSyncsExistingUserRolesBeforeSignInWithPassword() throws Exception {
+        String supabaseId = UUID.randomUUID().toString();
+        User admin = new User();
+        admin.setEmail("adminlogin@foodhub.com");
+        admin.setSupabaseUserId(supabaseId);
+        admin.setFirstName("Admin");
+        admin.setLastName("User");
+        admin.setPasswordHash("hashed");
+        admin.setStatus(UserStatus.ACTIVE);
+        admin = userRepository.save(admin);
+        userRoleService.assignRole(admin.getId().toString(), com.foodhub.userservice.entity.RoleName.ADMIN);
+        org.mockito.Mockito.reset(supabaseAuthClient);
+
+        when(supabaseAuthClient.signInWithPassword("adminlogin@foodhub.com", "StrongPass123!"))
+                .thenReturn(new SupabaseAuthClient.SupabaseAuthResult(
+                        supabaseId,
+                        "adminlogin@foodhub.com",
+                        "fresh-token",
+                        "refresh",
+                        "Bearer",
+                        3600L
+                ));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "adminlogin@foodhub.com",
+                                  "password": "StrongPass123!"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("fresh-token"))
+                .andExpect(jsonPath("$.user.roles", hasItem("ADMIN")));
+
+        var inOrder = org.mockito.Mockito.inOrder(supabaseAuthClient);
+        inOrder.verify(supabaseAuthClient).updateUserAppMetadata(eq(supabaseId), anyMap());
+        inOrder.verify(supabaseAuthClient).signInWithPassword("adminlogin@foodhub.com", "StrongPass123!");
     }
 }

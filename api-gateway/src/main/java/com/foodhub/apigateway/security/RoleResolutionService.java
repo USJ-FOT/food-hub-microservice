@@ -26,14 +26,20 @@ public class RoleResolutionService {
 
     public Mono<Set<String>> resolveRoles(Jwt jwt) {
         Set<String> tokenRoles = roleClaimExtractor.extractRoles(jwt);
-        if (!tokenRoles.isEmpty()) {
+        if (!properties.isRoleFallbackEnabled() || !userServiceRoleClient.isConfigured()) {
             return Mono.just(tokenRoles);
-        }
-        if (!properties.isRoleFallbackEnabled()) {
-            return Mono.just(Set.of());
         }
         String subject = jwt.getSubject();
         String email = jwt.getClaimAsString("email");
-        return userServiceRoleClient.fetchRoles(subject, email);
+        return userServiceRoleClient.lookupAuthoritativeRoles(subject, email, jwt.getIssuedAt())
+                .map(result -> {
+                    if (!result.active()) {
+                        return Set.<String>of();
+                    }
+                    if (result.found() && !result.roles().isEmpty()) {
+                        return result.roles();
+                    }
+                    return tokenRoles;
+                });
     }
 }

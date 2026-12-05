@@ -95,8 +95,12 @@ public class RestSupabaseAuthClient implements SupabaseAuthClient {
             restClient.put()
                     .uri(baseUrl + "/auth/v1/admin/users/" + supabaseUserId)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .header("apikey", serviceRoleKey)
-                    .header("Authorization", "Bearer " + serviceRoleKey)
+                    .headers(headers -> {
+                        headers.set("apikey", serviceRoleKey);
+                        if (!isOpaqueSecretKey(serviceRoleKey)) {
+                            headers.setBearerAuth(serviceRoleKey);
+                        }
+                    })
                     .body(Map.of("app_metadata", appMetadata))
                     .retrieve()
                     .onStatus(HttpStatusCode::isError, (req, res) -> {
@@ -113,6 +117,10 @@ public class RestSupabaseAuthClient implements SupabaseAuthClient {
             log.warn("Unable to reach Supabase Admin API for user {}: {}", supabaseUserId, ex.getMessage());
             throw new SupabaseAuthException("Supabase Admin API unavailable", HttpStatus.BAD_GATEWAY, ex);
         }
+    }
+
+    static boolean isOpaqueSecretKey(String key) {
+        return key.startsWith("sb_secret_") || key.chars().filter(c -> c == '.').count() != 2;
     }
 
     private SupabaseSessionPayload postAuthRequest(String url, String apiKey, Map<String, Object> body, String defaultErrorMessage) {
